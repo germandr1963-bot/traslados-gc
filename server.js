@@ -2039,6 +2039,17 @@ async function initSchema() {
     { clave: 'por_anulada_sin_chofer', contexto: 'Nota de una reserva anulada porque ningún chofer la aceptó a tiempo. {fecha} = fecha, {hora} = hora (no traducir las marcas entre llaves)', es: 'Reserva anulada: no se encontró chofer disponible. {fecha}, {hora}' },
     { clave: 'por_cancelada_sin_pago', contexto: 'Nota de una reserva cancelada sola porque no se pagó el depósito a tiempo. {fecha} = fecha, {hora} = hora (no traducir las marcas entre llaves)', es: 'Reserva cancelada por falta de pago del depósito el {fecha} a las {hora}' },
     { clave: 'por_cancelada_equipo', contexto: 'Nota de una reserva cancelada por el equipo. {fecha} = fecha, {hora} = hora (no traducir las marcas entre llaves)', es: 'Reserva cancelada por el equipo el {fecha} a las {hora}' },
+    // (10/12/2026) «Mis datos»: factura a nombre de una empresa o autónomo
+    { clave: 'por_fac_empresa_titulo', contexto: 'Interruptor de «Mis datos» para pedir la factura a nombre de una empresa o autónomo', es: 'Quiero la factura a nombre de una empresa o autónomo' },
+    { clave: 'por_fac_empresa_nota', contexto: 'Nota bajo el interruptor de la factura a nombre de una empresa o autónomo', es: 'Si no lo marcas, la factura se hace con tu nombre y apellidos y los datos de arriba. Si lo marcas, se hace con los datos que escribas aquí.' },
+    { clave: 'por_fac_razon_social', contexto: 'Factura a nombre de una empresa: etiqueta del campo nombre de la empresa', es: 'Nombre de la empresa o razón social' },
+    { clave: 'por_fac_nif', contexto: 'Factura a nombre de una empresa: etiqueta del campo número fiscal', es: 'NIF (o número fiscal de la empresa, si no es española)' },
+    { clave: 'por_fac_direccion', contexto: 'Factura a nombre de una empresa: etiqueta del campo dirección fiscal', es: 'Dirección fiscal' },
+    { clave: 'por_fac_cp_ciudad', contexto: 'Factura a nombre de una empresa: etiqueta del campo código postal y ciudad', es: 'Código postal y ciudad' },
+    { clave: 'por_fac_pais', contexto: 'Factura a nombre de una empresa: etiqueta del campo país', es: 'País' },
+    { clave: 'por_fac_email', contexto: 'Factura a nombre de una empresa: etiqueta del campo email de la empresa', es: 'Email de la empresa' },
+    { clave: 'por_fac_falta', contexto: 'Aviso al guardar «Mis datos» si falta un campo de la factura de empresa. {campo} = nombre del campo (no traducir la marca entre llaves)', es: 'Para la factura a nombre de una empresa falta: {campo}' },
+    { clave: 'por_fac_email_invalido', contexto: 'Aviso al guardar «Mis datos» si el email de la empresa no es válido', es: 'El email de la empresa no es válido.' },
   ];
   for (const tx of TEXTOS_PORTAL_CLIENTE) {
     await pool.query(
@@ -2900,6 +2911,11 @@ async function initSchema() {
   await pool.query(`ALTER TABLE clientes_datos ADD COLUMN IF NOT EXISTS idioma VARCHAR(5) DEFAULT 'es'`);
   // TRUE cuando el cliente elige él mismo el idioma de su portal en "Mis datos" (26/09/2026)
   await pool.query(`ALTER TABLE clientes_datos ADD COLUMN IF NOT EXISTS idioma_elegido BOOLEAN DEFAULT FALSE`);
+  // (10/12/2026) Factura a nombre de una empresa o autónomo («Mis datos» del portal). Desmarcar no borra los datos.
+  await pool.query(`ALTER TABLE clientes_datos ADD COLUMN IF NOT EXISTS factura_empresa BOOLEAN NOT NULL DEFAULT FALSE`);
+  for (const col of ['fac_razon_social', 'fac_nif', 'fac_direccion', 'fac_cp_ciudad', 'fac_pais', 'fac_email']) {
+    await pool.query(`ALTER TABLE clientes_datos ADD COLUMN IF NOT EXISTS ${col} TEXT`);
+  }
   // Idioma de quien viaja escrito a mano ("Otro idioma…") en una reserva para otra persona (26/09/2026)
   await pool.query(`ALTER TABLE reservas ADD COLUMN IF NOT EXISTS idioma_viajero_otro TEXT`);
   // Guía de iconos (30/09/2026): tabla editable desde Admin → Comunicaciones. Se rellena solo si está vacía.
@@ -18586,7 +18602,7 @@ app.get('/api/cliente/mis-datos', asyncHandler(async (req, res) => {
   // Prioridad: datos guardados por el propio cliente; si no hay, su última reserva
   const emailNorm = (emailCliente || '').toLowerCase().trim();
   const propios = await pool.query(
-    'SELECT nombre, telefono, idioma FROM clientes_datos WHERE LOWER(email_cliente) = $1', [emailNorm]
+    'SELECT nombre, telefono, idioma, factura_empresa, fac_razon_social, fac_nif, fac_direccion, fac_cp_ciudad, fac_pais, fac_email FROM clientes_datos WHERE LOWER(email_cliente) = $1', [emailNorm]
   );
   const result = await pool.query(
     `SELECT nombre_cliente, telefono_cliente, email_cliente
@@ -18601,7 +18617,10 @@ app.get('/api/cliente/mis-datos', asyncHandler(async (req, res) => {
     nombre_cliente: nombreFinal,
     telefono_cliente: (propios.rows.length && propios.rows[0].telefono) || (result.rows.length ? result.rows[0].telefono_cliente : ''),
     email_cliente: result.rows.length ? result.rows[0].email_cliente : emailNorm,
-    idioma: await idiomaPortalCliente(req)
+    idioma: await idiomaPortalCliente(req),
+    // (10/12/2026) Factura a nombre de una empresa o autónomo
+    factura_empresa: !!(propios.rows.length && propios.rows[0].factura_empresa),
+    fac: CAMPOS_FAC_EMPRESA.reduce(function (o, c) { o[c] = (propios.rows.length && propios.rows[0][c]) || ''; return o; }, {})
   });
 }));
 
@@ -18618,6 +18637,17 @@ app.post('/api/cliente/mis-datos', asyncHandler(async (req, res) => {
   const idiomaActual = await idiomaPortalCliente(req);
   // (13/10/2026) El teléfono siempre con el prefijo del país; el aviso, en el idioma del portal
   if (!telefonoConPrefijo(telefono)) return res.status(400).json({ error: obtenerTexto('por_tel_sin_prefijo', idiomaActual) });
+  // (10/12/2026) Factura a nombre de una empresa o autónomo: marcada, los 6 campos obligatorios
+  const facEmpresa = req.body.factura_empresa === true;
+  const fac = {};
+  if (facEmpresa) {
+    const datosFac = req.body.fac || {};
+    for (const c of CAMPOS_FAC_EMPRESA) {
+      fac[c] = String(datosFac[c] || '').trim().slice(0, c === 'fac_direccion' ? 200 : 120);
+      if (!fac[c]) return res.status(400).json({ error: obtenerTexto('por_fac_falta', idiomaActual).split('{campo}').join(obtenerTexto(CLAVE_ETIQUETA_FAC[c], idiomaActual)), campo: c });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fac.fac_email)) return res.status(400).json({ error: obtenerTexto('por_fac_email_invalido', idiomaActual), campo: 'fac_email' });
+  }
   const idiomaCambiado = IDIOMAS_PERMITIDOS.includes(idioma) && idioma !== idiomaActual;
   if (idiomaCambiado) {
     await pool.query(
@@ -18632,8 +18662,21 @@ app.post('/api/cliente/mis-datos', asyncHandler(async (req, res) => {
       [emailCliente, nombre, telefono]
     );
   }
+  // (10/12/2026) Marcada: se guardan los datos de la empresa. Sin marcar: solo se apaga (los datos se quedan guardados).
+  if (facEmpresa) {
+    await pool.query(
+      `UPDATE clientes_datos SET factura_empresa = TRUE, fac_razon_social = $2, fac_nif = $3, fac_direccion = $4, fac_cp_ciudad = $5, fac_pais = $6, fac_email = $7
+        WHERE LOWER(email_cliente) = $1`,
+      [emailCliente, fac.fac_razon_social, fac.fac_nif, fac.fac_direccion, fac.fac_cp_ciudad, fac.fac_pais, fac.fac_email]);
+  } else {
+    await pool.query('UPDATE clientes_datos SET factura_empresa = FALSE WHERE LOWER(email_cliente) = $1', [emailCliente]);
+  }
   res.json({ ok: true, idioma_cambiado: idiomaCambiado });
 }));
+
+// (10/12/2026) Campos de la factura a nombre de una empresa o autónomo y su etiqueta (Textos de interfaz)
+const CAMPOS_FAC_EMPRESA = ['fac_razon_social', 'fac_nif', 'fac_direccion', 'fac_cp_ciudad', 'fac_pais', 'fac_email'];
+const CLAVE_ETIQUETA_FAC = { fac_razon_social: 'por_fac_razon_social', fac_nif: 'por_fac_nif', fac_direccion: 'por_fac_direccion', fac_cp_ciudad: 'por_fac_cp_ciudad', fac_pais: 'por_fac_pais', fac_email: 'por_fac_email' };
 
 // Datos completos de las reservas para el portal
 app.get('/api/cliente/mi-reserva', asyncHandler(async (req, res) => {
