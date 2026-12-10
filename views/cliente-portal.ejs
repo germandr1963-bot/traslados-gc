@@ -173,6 +173,42 @@
             <input type="email" id="mis-datos-email" readonly style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:var(--niebla);opacity:0.8;">
             <div style="font-size:11px;opacity:0.55;margin-top:3px;"><%= t('por_email_nota') %></div>
           </div>
+          <!-- (10/12/2026) Factura a nombre de una empresa o autónomo (mismo interruptor que «Preferencias del pasajero») -->
+          <div style="border:1px solid var(--borde);border-radius:8px;padding:9px 12px;margin-bottom:12px;background:var(--niebla);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:13px;font-weight:600;"><%= t('por_fac_empresa_titulo') %></div>
+                <div style="font-size:11px;opacity:0.6;line-height:1.5;"><%= t('por_fac_empresa_nota') %></div>
+              </div>
+              <label class="switch-pref"><input type="checkbox" id="mis-datos-fac-empresa" onchange="cambioFacturaEmpresa()"><span class="switch-pref-bola"></span></label>
+            </div>
+            <div id="mis-datos-fac-campos" style="display:none;margin-top:10px;">
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-razon-social" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_razon_social') %></label>
+                <input type="text" id="mis-datos-fac-razon-social" autocomplete="organization" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-nif" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_nif') %></label>
+                <input type="text" id="mis-datos-fac-nif" autocomplete="off" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-direccion" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_direccion') %></label>
+                <input type="text" id="mis-datos-fac-direccion" autocomplete="street-address" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-cp-ciudad" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_cp_ciudad') %></label>
+                <input type="text" id="mis-datos-fac-cp-ciudad" autocomplete="off" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-pais" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_pais') %></label>
+                <input type="text" id="mis-datos-fac-pais" autocomplete="country-name" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+              <div style="margin-bottom:10px;">
+                <label for="mis-datos-fac-email" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_email') %></label>
+                <input type="email" id="mis-datos-fac-email" autocomplete="email" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;">
+              </div>
+            </div>
+          </div>
           <div style="margin-bottom:12px;">
             <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_idioma_portal') %></label>
             <select id="mis-datos-idioma" style="width:100%;border:1px solid var(--borde);border-radius:8px;padding:9px 12px;font-size:13px;font-family:inherit;background:#fff;"><option value="es"><%= t('por_cargando_idiomas') %></option></select>
@@ -773,6 +809,10 @@
           document.getElementById('mis-datos-telefono').value = telPartes.numero;
           cambioPrefijoMisDatos();
           document.getElementById('mis-datos-email').value = d.email_cliente || '';
+          // (10/12/2026) Factura a nombre de una empresa o autónomo
+          document.getElementById('mis-datos-fac-empresa').checked = !!d.factura_empresa;
+          CAMPOS_FAC.forEach(function(c) { document.getElementById(idCampoFac(c)).value = (d.fac && d.fac[c]) || ''; });
+          cambioFacturaEmpresa();
           var idiomaGuardado = d.idioma || 'es';
           document.getElementById('mis-datos-idioma').value = idiomaGuardado;
           // Actualizar botón cabecera con el nombre del idioma seleccionado
@@ -813,6 +853,14 @@
       return { prefijo: '+34', otro: '', numero: tel };
     }
 
+    // (10/12/2026) Factura a nombre de una empresa o autónomo: el interruptor enseña u oculta los 6 campos
+    var CAMPOS_FAC = ['fac_razon_social', 'fac_nif', 'fac_direccion', 'fac_cp_ciudad', 'fac_pais', 'fac_email'];
+    function idCampoFac(c) { return 'mis-datos-' + c.replace(/_/g, '-'); }
+    function cambioFacturaEmpresa() {
+      var marcada = document.getElementById('mis-datos-fac-empresa').checked;
+      document.getElementById('mis-datos-fac-campos').style.display = marcada ? 'block' : 'none';
+    }
+
     function guardarMisDatos() {
       var msg = document.getElementById('mis-datos-msg');
       var nombre = document.getElementById('mis-datos-nombre').value.trim();
@@ -842,12 +890,33 @@
         msg.style.color = 'var(--peligro)';
         return;
       }
+      // (10/12/2026) Factura a nombre de una empresa: si está marcada, los 6 campos son obligatorios
+      var facEmpresa = document.getElementById('mis-datos-fac-empresa').checked;
+      var fac = {};
+      CAMPOS_FAC.forEach(function(c) { fac[c] = document.getElementById(idCampoFac(c)).value.trim(); });
+      if (facEmpresa) {
+        for (var i = 0; i < CAMPOS_FAC.length; i++) {
+          if (!fac[CAMPOS_FAC[i]]) {
+            var etiqueta = document.querySelector('label[for="' + idCampoFac(CAMPOS_FAC[i]) + '"]').textContent;
+            msg.textContent = tx('por_fac_falta', { campo: etiqueta });
+            msg.style.color = 'var(--peligro)';
+            document.getElementById(idCampoFac(CAMPOS_FAC[i])).focus();
+            return;
+          }
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fac.fac_email)) {
+          msg.textContent = tx('por_fac_email_invalido');
+          msg.style.color = 'var(--peligro)';
+          document.getElementById(idCampoFac('fac_email')).focus();
+          return;
+        }
+      }
       msg.textContent = tx('por_guardando');
       msg.style.color = '';
       fetch('/api/cliente/mis-datos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nombre: nombre, telefono: prefijoTel + ' ' + telefono.replace(/\s/g, ''), idioma: document.getElementById('mis-datos-idioma').value || 'es' })
+        body: JSON.stringify({ nombre: nombre, telefono: prefijoTel + ' ' + telefono.replace(/\s/g, ''), idioma: document.getElementById('mis-datos-idioma').value || 'es', factura_empresa: facEmpresa, fac: fac })
       })
       .then(function(r){ return r.json(); })
       .then(function(d){
