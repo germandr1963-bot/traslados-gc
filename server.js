@@ -12883,7 +12883,7 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
       try {
         const firmaCierre = firmarFactura(r.id);
         const numFac = facturaPDF.numeroFactura || r.numero_reserva;
-        const urlFacturaDoc = `${BASE_URL}/factura-descarga/${r.id}/${firmaCierre}/${encodeURIComponent(palabraArchivoFactura(_langVal) + '-' + numFac + '.pdf')}`;
+        const urlFacturaDoc = `${BASE_URL}/factura-descarga/${r.id}/${firmaCierre}/${encodeURIComponent(palabraArchivoFactura(_langVal) + '-' + archivoNum(numFac) + '.pdf')}`;
         const _pfacwa = await obtenerPlantilla('cliente_factura', {
           nombre_cliente: r.nombre_cliente,
           numero_reserva: r.numero_reserva,
@@ -12897,7 +12897,7 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
         await pool.query(
           `INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento)
            VALUES ($1, $2, $3, $4)`,
-          [r.telefono_cliente, textoFacturaWa, urlFacturaDoc, `${palabraArchivoFactura(_langVal)}-${numFac}.pdf`]
+          [r.telefono_cliente, textoFacturaWa, urlFacturaDoc, `${palabraArchivoFactura(_langVal)}-${archivoNum(numFac)}.pdf`]
         );
       } catch(e) { console.warn('Error encolando WhatsApp factura:', e.message); }
     }
@@ -15913,12 +15913,12 @@ app.post('/admin/reservas/:id/reenviar-factura-cliente', requireAdmin, asyncHand
       to: r.email_cliente,
       subject: (_pf && _pf.asunto) || ('📄 Factura ' + resultado.numeroFactura + ' — Reserva ' + r.numero_reserva),
       html: plantillaEmail((_pf && _pf.email) || `<p>Hola <strong>${r.nombre_cliente}</strong>,</p><p>Adjuntamos la factura <strong>${resultado.numeroFactura}</strong> correspondiente a tu reserva <strong>${r.numero_reserva}</strong>.</p><p>Gracias por viajar con Traslados GC.</p>`),
-      adjunto: { filename: palabraArchivoFactura(r.lang_cliente) + '-' + resultado.numeroFactura + '.pdf', content: pdfBuffer }
+      adjunto: { filename: palabraArchivoFactura(r.lang_cliente) + '-' + archivoNum(resultado.numeroFactura) + '.pdf', content: pdfBuffer }
     });
     if (r.telefono_cliente) {
       try {
         const firma = firmarFactura(req.params.id);
-        const nombreDoc = `${palabraArchivoFactura(r.lang_cliente)}-${resultado.numeroFactura}.pdf`;
+        const nombreDoc = `${palabraArchivoFactura(r.lang_cliente)}-${archivoNum(resultado.numeroFactura)}.pdf`;
         const urlDoc = `${BASE_URL}/factura-descarga/${req.params.id}/${firma}/${encodeURIComponent(nombreDoc)}`;
         const textoWa = (_pf && _pf.whatsapp) || `Hola, ${r.nombre_cliente} 👋\n\nTe adjuntamos la factura ${resultado.numeroFactura} de tu reserva ${r.numero_reserva}.\n\nGracias por viajar con Traslados GC.`;
         await pool.query(
@@ -15989,7 +15989,7 @@ app.get('/factura-comision-descarga/:numero/:firma/:nombre?', asyncHandler(async
   }
   var row = await pool.query('SELECT pdf, numero_factura FROM contab_facturas_comision WHERE numero_factura=$1 LIMIT 1', [req.params.numero]);
   if (!row.rows.length || !row.rows[0].pdf) return res.status(404).send('Factura no disponible.');
-  var nombreArchivo = req.params.nombre || 'factura-comision-' + row.rows[0].numero_factura + '.pdf';
+  var nombreArchivo = req.params.nombre || 'factura-comision-' + archivoNum(row.rows[0].numero_factura) + '.pdf';
   res.set('Content-Type', 'application/pdf');
   res.set('Content-Disposition', 'attachment; filename="' + nombreArchivo + '"');
   res.send(row.rows[0].pdf);
@@ -16456,7 +16456,7 @@ app.get('/factura-descarga/:id/:firma/:nombre?', asyncHandler(async (req, res) =
   const soloLatinoF = function (t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '').trim(); };
   const nombreLatinoF = (/^[\x20-\x7e]+$/.test(nombreArchivo) && nombreArchivo.indexOf('"') === -1 && nombreArchivo.indexOf('\\') === -1)
     ? nombreArchivo
-    : (soloLatinoF(palabraArchivoFactura('es')) || 'factura') + '-' + (resultado.numeroFactura || resultado.numero_reserva || req.params.id) + '.pdf';
+    : (soloLatinoF(palabraArchivoFactura('es')) || 'factura') + '-' + (archivoNum(resultado.numeroFactura) || resultado.numero_reserva || req.params.id) + '.pdf';
   res.set('Content-Type', 'application/pdf');
   res.set('Content-Disposition', 'attachment; filename="' + nombreLatinoF + '"; filename*=UTF-8\'\'' + encodeURIComponent(nombreArchivo));
   res.send(resultado.buffer);
@@ -16482,13 +16482,13 @@ app.get('/api/cliente/factura/:id', asyncHandler(async (req, res) => {
   if (!facturaQ.rows.length) return res.status(404).send('Factura no disponible.');
   const resultado = await generarFacturaPDF(req.params.id, 'cliente');
   if (!resultado) return res.status(404).send('Factura no disponible.');
-  const nombreArchivo = palabraArchivoFactura(reservaQ.rows[0].lang_cliente || 'es') + '-' + (resultado.numeroFactura || resultado.numero_reserva || req.params.id) + '.pdf';
+  const nombreArchivo = palabraArchivoFactura(reservaQ.rows[0].lang_cliente || 'es') + '-' + (archivoNum(resultado.numeroFactura) || resultado.numero_reserva || req.params.id) + '.pdf';
   // Nombre con letras de cualquier idioma: forma estándar filename*=UTF-8''…
   // y, para teléfonos antiguos, un nombre de reserva solo con letras latinas sin acentos.
   const soloLatinoF = function (t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '').trim(); };
   const nombreLatinoF = (/^[\x20-\x7e]+$/.test(nombreArchivo) && nombreArchivo.indexOf('"') === -1 && nombreArchivo.indexOf('\\') === -1)
     ? nombreArchivo
-    : (soloLatinoF(palabraArchivoFactura('es')) || 'factura') + '-' + (resultado.numeroFactura || resultado.numero_reserva || req.params.id) + '.pdf';
+    : (soloLatinoF(palabraArchivoFactura('es')) || 'factura') + '-' + (archivoNum(resultado.numeroFactura) || resultado.numero_reserva || req.params.id) + '.pdf';
   res.set('Content-Type', 'application/pdf');
   res.set('Content-Disposition', 'attachment; filename="' + nombreLatinoF + '"; filename*=UTF-8\'\'' + encodeURIComponent(nombreArchivo));
   res.send(resultado.buffer);
@@ -16497,7 +16497,7 @@ app.get('/api/cliente/factura/:id', asyncHandler(async (req, res) => {
 // ─── Admin: extras ────────────────────────────────────────────────────────────
 app.get('/admin/extras', requireAdmin, asyncHandler(async (req, res) => {
   const result = await pool.query(
-    'SELECT id, nombre, precio, activo, bloque, orden, tipo_seleccion, notas_chofer, depende_chofer, en_asistente FROM extras ORDER BY depende_chofer DESC, bloque, orden, id'
+    'SELECT id, nombre, precio, activo, bloque, orden, tipo_seleccion, notas_chofer, depende_chofer, en_asistente, igic_tipo_id FROM extras ORDER BY depende_chofer DESC, bloque, orden, id'
   );
   res.json({ extras: result.rows });
 }));
@@ -16507,10 +16507,12 @@ app.post('/admin/extras', requireAdmin, asyncHandler(async (req, res) => {
   if (!nombre || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio.' });
   const p = parseFloat(precio);
   if (isNaN(p) || p < 0) return res.status(400).json({ error: 'El precio no es válido.' });
+  const igicId = await igicExtraValido(req.body.igic_tipo_id); // (10/12/2026)
+  if (igicId === false) return res.status(400).json({ error: 'El IGIC de este extra no es válido.' });
   const nuevo = await pool.query(
-    'INSERT INTO extras (nombre, precio, bloque, orden, tipo_seleccion, notas_chofer, depende_chofer, activo, en_asistente) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8) RETURNING id',
+    'INSERT INTO extras (nombre, precio, bloque, orden, tipo_seleccion, notas_chofer, depende_chofer, activo, en_asistente, igic_tipo_id) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $9) RETURNING id',
     [nombre.trim(), p, (bloque || 'F').trim(), parseInt(orden, 10) || 0,
-     (tipo_seleccion || 'checkbox').trim(), notas_chofer ? notas_chofer.trim() : null, depende_chofer !== false, !!en_asistente]
+     (tipo_seleccion || 'checkbox').trim(), notas_chofer ? notas_chofer.trim() : null, depende_chofer !== false, !!en_asistente, igicId]
   );
   // (02/11/2026) Su texto traducible se crea ya, aunque nazca como borrador.
   await sincronizarTextosExtra(nuevo.rows[0].id);
@@ -16523,6 +16525,8 @@ app.post('/admin/extras/:id/editar', requireAdmin, asyncHandler(async (req, res)
   if (!nombre || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio.' });
   const p = parseFloat(precio);
   if (isNaN(p) || p < 0) return res.status(400).json({ error: 'El precio no es válido.' });
+  const igicId = req.body.igic_tipo_id === undefined ? null : await igicExtraValido(req.body.igic_tipo_id); // (10/12/2026) sin dato, se queda el que tenía
+  if (igicId === false) return res.status(400).json({ error: 'El IGIC de este extra no es válido.' });
   await pool.query(
     `UPDATE extras SET nombre = $1, precio = $2,
        bloque = COALESCE(NULLIF($3, ''), bloque),
@@ -16530,12 +16534,13 @@ app.post('/admin/extras/:id/editar', requireAdmin, asyncHandler(async (req, res)
        tipo_seleccion = COALESCE(NULLIF($5, ''), tipo_seleccion),
        notas_chofer = COALESCE($6, notas_chofer),
        depende_chofer = $7,
-       en_asistente = $8
+       en_asistente = $8,
+       igic_tipo_id = COALESCE($10, igic_tipo_id)
      WHERE id = $9`,
     [nombre.trim(), p, (bloque || '').trim(),
      (orden !== undefined && orden !== null && orden !== '') ? parseInt(orden, 10) : null,
      (tipo_seleccion || '').trim(), notas_chofer !== undefined ? (notas_chofer ? notas_chofer.trim() : '') : null,
-     depende_chofer !== false, !!en_asistente, req.params.id]
+     depende_chofer !== false, !!en_asistente, req.params.id, igicId]
   );
   // (02/11/2026) «El rojo al guardar».
   const textosCambiados = await sincronizarTextosExtra(req.params.id);
@@ -20400,11 +20405,7 @@ async function generarFacturaPDF(reservaId, lang) {
     numeroFactura = facturaExistente.rows[0].numero_factura;
     fechaEmision = facturaExistente.rows[0].generada_en;
   } else {
-    await pool.query('UPDATE configuracion_facturacion SET contador_facturas = contador_facturas + 1 WHERE id = 1');
-    const cntQ = await pool.query('SELECT contador_facturas FROM configuracion_facturacion WHERE id = 1');
-    const num = cntQ.rows[0].contador_facturas;
-    const anio = new Date().getFullYear();
-    numeroFactura = 'TGC-' + anio + '-' + String(num).padStart(4, '0');
+    numeroFactura = await siguienteNumeroSerie('cliente'); // (10/12/2026) serie de facturas al cliente (antes, número fijo en el código)
     const _nuevaFac = await pool.query(
       'INSERT INTO facturas (reserva_id, numero_factura, importe_total) VALUES ($1, $2, $3) RETURNING generada_en',
       [reservaId, numeroFactura, totalFactura]
@@ -20644,13 +20645,13 @@ app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, re
     to: emailFinal,
     subject: (_pf && _pf.asunto) || ('📄 Factura ' + factura.numero_factura + ' — Reserva ' + r.numero_reserva),
     html: plantillaEmail((_pf && _pf.email) || `<p>Hola <strong>${r.nombre_cliente}</strong>,</p><p>Adjuntamos la factura <strong>${factura.numero_factura}</strong> correspondiente a tu reserva <strong>${r.numero_reserva}</strong>.</p><p>Gracias por viajar con Traslados GC.</p>`),
-    adjunto: { filename: palabraArchivoFactura(r.lang_cliente) + '-' + factura.numero_factura + '.pdf', content: resultado.buffer }
+    adjunto: { filename: palabraArchivoFactura(r.lang_cliente) + '-' + archivoNum(factura.numero_factura) + '.pdf', content: resultado.buffer }
   });
   // WhatsApp al cliente con la factura (igual que "Reenviar factura")
   if (r.telefono_cliente) {
     try {
       const firma = firmarFactura(factura.reserva_id);
-      const nombreDoc = `${palabraArchivoFactura(r.lang_cliente)}-${factura.numero_factura}.pdf`;
+      const nombreDoc = `${palabraArchivoFactura(r.lang_cliente)}-${archivoNum(factura.numero_factura)}.pdf`;
       const urlDoc = `${BASE_URL}/factura-descarga/${factura.reserva_id}/${firma}/${encodeURIComponent(nombreDoc)}`;
       const textoWa = (_pf && _pf.whatsapp) || `Hola, ${r.nombre_cliente} 👋\n\nTe adjuntamos la factura ${factura.numero_factura} de tu reserva ${r.numero_reserva}.\n\nGracias por viajar con Traslados GC.`;
       await pool.query(
@@ -23415,7 +23416,7 @@ async function initContabilidad() {
     );
   `);
 }
-initContabilidad().catch(function(e) { console.error('initContabilidad:', e.message); });
+var _promesaInitContab = initContabilidad().catch(function(e) { console.error('initContabilidad:', e.message); }); // (10/12/2026) initSeriesEIgic la espera
 
 // GET comisiones — basado en facturas existentes
 app.get('/admin/contabilidad/comisiones', requireAdmin, asyncHandler(async function(req, res) {
@@ -23494,7 +23495,7 @@ app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, a
           to: f.email_conductor,
           subject: 'Factura comision ' + fc.numero_factura + ' — Reserva ' + f.numero_reserva,
           html: plantillaEmail('<p>Estimado/a <strong>' + (f.nombre_conductor||'conductor') + '</strong>,</p><p>Adjuntamos de nuevo la factura de comision <strong>' + fc.numero_factura + '</strong> por la intermediacion del traslado <strong>' + (f.numero_reserva||'—') + '</strong>.</p><p>Gracias por su colaboracion.<br><strong>El equipo de Traslados GC</strong></p>'),
-          adjunto: { filename: 'factura-comision-' + fc.numero_factura + '.pdf', content: fc.pdf }
+          adjunto: { filename: 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf', content: fc.pdf }
         });
       } catch(e) { console.warn('Email reenvio factura conductor:', e.message); }
     }
@@ -23506,10 +23507,7 @@ app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, a
   var cfgF = cfgFQ.rows[0] || {};
   var comision = parseFloat(f.comision_importe || cfgF.comision_por_defecto || 0);
   if (comision <= 0) return res.json({ ok: false, error: 'La comision es 0. Configura el importe en Configuracion fiscal.' });
-  var numSig = parseInt(cfgF.num_siguiente || 1);
-  var serie = (cfgF.serie_facturacion || 'TGC') + '-COM';
-  var numFactura = serie + '-' + new Date().getFullYear() + '-' + String(numSig).padStart(4,'0');
-  await pool.query('UPDATE contab_config_fiscal SET num_siguiente = num_siguiente + 1 WHERE id=1');
+  var numFactura = await siguienteNumeroSerie('comision'); // (10/12/2026) serie de comisiones, con su contador
   var fechaViaje = f.fecha_viaje ? new Date(f.fecha_viaje).toLocaleDateString('es-ES', {day:'numeric',month:'long',year:'numeric'}) : '—';
   var fechaHoy = new Date().toLocaleDateString('es-ES', {day:'numeric',month:'long',year:'numeric'});
   var PDFDocument = require('pdfkit');
@@ -23567,7 +23565,7 @@ app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, a
         to: f.email_conductor,
         subject: (_pfc && _pfc.asunto) || ('Factura de comision ' + numFactura + ' — Reserva ' + f.numero_reserva),
         html: plantillaEmail((_pfc && _pfc.email) || ('<p>Adjuntamos la factura de comision <strong>' + numFactura + '</strong>.</p>')),
-        adjunto: { filename: 'factura-comision-' + numFactura + '.pdf', content: pdfBuffer }
+        adjunto: { filename: 'factura-comision-' + archivoNum(numFactura) + '.pdf', content: pdfBuffer }
       });
       await pool.query('UPDATE contab_facturas_comision SET enviada_email=TRUE WHERE numero_factura=$1', [numFactura]);
     } catch(e) { console.warn('Email factura conductor:', e.message); }
@@ -23575,7 +23573,7 @@ app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, a
   // WhatsApp al conductor con PDF adjunto
   if (f.telefono_conductor) {
     try {
-      var nombreDocFC = 'factura-comision-' + numFactura + '.pdf';
+      var nombreDocFC = 'factura-comision-' + archivoNum(numFactura) + '.pdf';
       var firmaFC = firmarFacturaComision(numFactura);
       var urlDocFC = BASE_URL + '/factura-comision-descarga/' + encodeURIComponent(numFactura) + '/' + firmaFC + '/' + nombreDocFC;
       var textoWaFC = (_pfc && _pfc.whatsapp) || ('Hola ' + (f.nombre_conductor || '') + ', adjuntamos la factura de comision ' + numFactura + ' por el traslado ' + (f.numero_reserva || '—') + '. Gracias por tu colaboracion. El equipo de Traslados GC');
@@ -23593,7 +23591,7 @@ app.get('/admin/contabilidad/factura-comision-pdf/:numero', asyncHandler(async f
   var row = await pool.query('SELECT pdf, numero_factura FROM contab_facturas_comision WHERE numero_factura=$1 LIMIT 1', [req.params.numero]);
   if (!row.rows.length || !row.rows[0].pdf) return res.status(404).send('No encontrado');
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'inline; filename="factura-comision-' + row.rows[0].numero_factura + '.pdf"');
+  res.setHeader('Content-Disposition', 'inline; filename="factura-comision-' + archivoNum(row.rows[0].numero_factura) + '.pdf"');
   res.send(row.rows[0].pdf);
 }));
 
@@ -23620,7 +23618,7 @@ app.post('/admin/contabilidad/facturas-comision/:id/reenviar-conductor', require
         to: fc.email_conductor,
         subject: (_pfc && _pfc.asunto) || ('Factura de comision ' + fc.numero_factura),
         html: plantillaEmail((_pfc && _pfc.email) || ('<p>Adjuntamos la factura de comision <strong>' + fc.numero_factura + '</strong>.</p>')),
-        adjunto: { filename: 'factura-comision-' + fc.numero_factura + '.pdf', content: fc.pdf }
+        adjunto: { filename: 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf', content: fc.pdf }
       });
       await pool.query('UPDATE contab_facturas_comision SET enviada_email=TRUE WHERE id=$1', [fc.id]);
     } catch(e) { console.warn('Email reenvio factura conductor:', e.message); }
@@ -23628,7 +23626,7 @@ app.post('/admin/contabilidad/facturas-comision/:id/reenviar-conductor', require
   // WhatsApp al conductor con PDF
   if (fc.telefono_conductor) {
     try {
-      var nombreDocFC = 'factura-comision-' + fc.numero_factura + '.pdf';
+      var nombreDocFC = 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf';
       var firmaFC = firmarFacturaComision(fc.numero_factura);
       var urlDocFC = BASE_URL + '/factura-comision-descarga/' + encodeURIComponent(fc.numero_factura) + '/' + firmaFC + '/' + nombreDocFC;
       var textoWaFC = (_pfc && _pfc.whatsapp) || ('Hola ' + (fc.nombre_conductor || '') + ', te hemos enviado por email la factura de comision ' + fc.numero_factura + '. Gracias por tu colaboracion. El equipo de Traslados GC');
@@ -23660,7 +23658,7 @@ app.post('/admin/contabilidad/facturas-comision/enviar-gestoria', requireAdmin, 
   var rows = await pool.query('SELECT * FROM contab_facturas_comision WHERE id = ANY($1)', [ids]);
   if (!rows.rows.length) return res.json({ ok: false, error: 'No se encontraron las facturas.' });
   var adjuntos = rows.rows.map(function(fc) {
-    return { filename: 'factura-comision-' + fc.numero_factura + '.pdf', content: fc.pdf };
+    return { filename: 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf', content: fc.pdf };
   });
   for (var em of emailsGestoria) {
     try {
@@ -23722,13 +23720,7 @@ app.post('/admin/contabilidad/depositos/:id/nota-retencion', requireAdmin, async
 
   var cfgQ = await pool.query('SELECT * FROM configuracion_facturacion WHERE id=1');
   var cfg = cfgQ.rows[0] || {};
-  var cfgFQ = await pool.query('SELECT * FROM contab_config_fiscal WHERE id=1');
-  var cfgF = cfgFQ.rows[0] || {};
-
-  var numSig = parseInt(cfgF.num_siguiente || 1);
-  var serie = (cfgF.serie_facturacion || 'TGC') + '-RET';
-  var numeroNota = serie + '-' + new Date().getFullYear() + '-' + String(numSig).padStart(4, '0');
-  await pool.query('UPDATE contab_config_fiscal SET num_siguiente = num_siguiente + 1 WHERE id=1');
+  var numeroNota = await siguienteNumeroSerie('retencion'); // (10/12/2026) serie de notas de retención, con su contador
 
   var motivo = r.estado === 'no_show'
     ? 'No presentacion del cliente (no-show). El deposito de garantia queda retenido segun las condiciones del servicio.'
@@ -23802,7 +23794,7 @@ app.post('/admin/contabilidad/notas-retencion/enviar-gestoria', requireAdmin, as
   var rows = await pool.query('SELECT * FROM contab_notas_retencion WHERE id = ANY($1)', [ids]);
   if (!rows.rows.length) return res.json({ ok: false, error: 'No se encontraron las notas.' });
   var adjuntos = rows.rows.map(function(n) {
-    return { filename: 'nota-retencion-' + n.numero_nota + '.pdf', content: n.pdf };
+    return { filename: 'nota-retencion-' + archivoNum(n.numero_nota) + '.pdf', content: n.pdf };
   });
   for (var em of emailsGestoria) {
     try {
@@ -23864,7 +23856,9 @@ app.get('/admin/contabilidad/resumen', requireAdmin, asyncHandler(async function
 
   var cfgRow = await pool.query('SELECT * FROM contab_config_fiscal WHERE id=1');
   var cfg = cfgRow.rows[0] || {};
-  var tipo_igic = parseFloat(cfg.igic_general || 7);
+  // (10/12/2026) El IGIC de las comisiones sale de la lista de tipos de IGIC (al empezar, General)
+  var tipoComQ = cfg.igic_comision_tipo_id ? await pool.query('SELECT porcentaje, exento FROM tipos_igic WHERE id=$1', [cfg.igic_comision_tipo_id]) : { rows: [] };
+  var tipo_igic = tipoComQ.rows.length ? (tipoComQ.rows[0].exento ? 0 : parseFloat(tipoComQ.rows[0].porcentaje || 0)) : parseFloat(cfg.igic_general || 7);
 
   var rCom = await pool.query(
     `SELECT COALESCE(SUM(COALESCE(f.comision_importe, cfg.comision_por_defecto, 0)),0) AS total
@@ -23903,19 +23897,254 @@ app.get('/admin/contabilidad/resumen', requireAdmin, asyncHandler(async function
   });
 }));
 
+// ─── (10/12/2026) SERIES DE NUMERACIÓN Y TIPOS DE IGIC ──────────────────────
+// Series: una por tipo de documento, cada una con su contador. Formato fijo SERIE/AÑO/00001.
+// Al cambiar de año, el número de cada serie vuelve a 00001 solo.
+var TITULOS_SERIES = {
+  cliente: 'Facturas al cliente',
+  rectificativa: 'Facturas rectificativas',
+  comision: 'Facturas a conductores (comisiones)',
+  retencion: 'Notas de retención'
+};
+
+function anioCanarias() {
+  return parseInt(new Intl.DateTimeFormat('en', { timeZone: 'Atlantic/Canary', year: 'numeric' }).format(new Date()), 10);
+}
+
+// Para nombres de archivo (PDF, adjuntos, WhatsApp): la barra «/» del número pasa a guion
+function archivoNum(n) {
+  return n ? String(n).replace(/\//g, '-') : n;
+}
+
+function formatoNumeroSerie(serie, anio, num) {
+  return serie + '/' + anio + '/' + String(num).padStart(5, '0');
+}
+
+// El número más alto ya usado con esas letras y ese año, en todos los documentos (0 si ninguno)
+async function ultimoNumeroUsado(serie, anio, db) {
+  var r = await (db || pool).query(
+    `SELECT COALESCE(MAX(CAST(split_part(n, '/', 3) AS INT)), 0) AS maximo FROM (
+       SELECT numero_factura AS n FROM facturas
+       UNION ALL SELECT numero_factura FROM contab_facturas_comision
+       UNION ALL SELECT numero_nota FROM contab_notas_retencion
+     ) x WHERE split_part(n, '/', 1) = $1 AND split_part(n, '/', 2) = $2 AND split_part(n, '/', 3) ~ '^[0-9]{1,9}$'`,
+    [serie, String(anio)]);
+  return parseInt(r.rows[0].maximo, 10) || 0;
+}
+
+// Da el número siguiente de una serie y lo reserva (nunca repite uno ya usado)
+async function siguienteNumeroSerie(tipo) {
+  var anio = anioCanarias();
+  for (var intento = 0; intento < 1000; intento++) {
+    var r = await pool.query(
+      `UPDATE series_facturacion
+          SET num_siguiente = CASE WHEN anio = $2 THEN num_siguiente + 1 ELSE 2 END, anio = $2
+        WHERE tipo = $1
+      RETURNING serie, num_siguiente - 1 AS numero`, [tipo, anio]);
+    if (!r.rows.length) throw new Error('No existe la serie de numeración «' + tipo + '».');
+    var numero = formatoNumeroSerie(r.rows[0].serie, anio, r.rows[0].numero);
+    var existe = await pool.query(
+      `SELECT 1 FROM facturas WHERE numero_factura = $1
+       UNION ALL SELECT 1 FROM contab_facturas_comision WHERE numero_factura = $1
+       UNION ALL SELECT 1 FROM contab_notas_retencion WHERE numero_nota = $1 LIMIT 1`, [numero]);
+    if (!existe.rows.length) return numero;
+  }
+  throw new Error('No se encontró un número libre en la serie «' + tipo + '».');
+}
+
+// Qué tipos de IGIC están en uso y por qué (no se pueden borrar)
+async function idsTiposIgicEnUso(db) {
+  db = db || pool;
+  var enUso = {};
+  var cfg = (await db.query('SELECT igic_traslado_id, igic_comision_tipo_id FROM contab_config_fiscal WHERE id=1')).rows[0] || {};
+  if (cfg.igic_comision_tipo_id) enUso[cfg.igic_comision_tipo_id] = 'es el IGIC de las comisiones';
+  if (cfg.igic_traslado_id) enUso[cfg.igic_traslado_id] = 'es el IGIC del traslado';
+  var ex = await db.query('SELECT igic_tipo_id, MIN(nombre) AS nombre FROM extras WHERE igic_tipo_id IS NOT NULL GROUP BY igic_tipo_id');
+  ex.rows.forEach(function(e) { if (!enUso[e.igic_tipo_id]) enUso[e.igic_tipo_id] = 'lo usa el extra «' + e.nombre + '»'; });
+  return enUso;
+}
+
+// IGIC elegido en la ficha de un extra: el id si existe y se puede usar; sin elegir, el del traslado; false si no vale
+async function igicExtraValido(valor) {
+  if (valor === undefined || valor === null || valor === '') {
+    var c = await pool.query('SELECT igic_traslado_id FROM contab_config_fiscal WHERE id=1');
+    return (c.rows[0] && c.rows[0].igic_traslado_id) || null;
+  }
+  var id = parseInt(valor, 10);
+  if (!id) return false;
+  var t = await pool.query('SELECT porcentaje, exento FROM tipos_igic WHERE id=$1', [id]);
+  if (!t.rows.length || (!t.rows[0].exento && t.rows[0].porcentaje === null)) return false;
+  return id;
+}
+
+async function leerTiposIgic() {
+  var enUso = await idsTiposIgicEnUso();
+  var r = await pool.query('SELECT id, nombre, porcentaje, exento, frase_exento FROM tipos_igic ORDER BY orden, id');
+  return r.rows.map(function(t) {
+    return { id: t.id, nombre: t.nombre, porcentaje: t.porcentaje === null ? null : parseFloat(t.porcentaje), exento: t.exento, frase_exento: t.frase_exento || '', en_uso: enUso[t.id] || null };
+  });
+}
+
+// Al arrancar: tablas y datos de partida (solo la primera vez; lo existente no se toca)
+async function initSeriesEIgic() {
+  await _promesaInitContab;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tipos_igic (
+      id SERIAL PRIMARY KEY,
+      nombre TEXT NOT NULL,
+      porcentaje NUMERIC(5,2),
+      exento BOOLEAN NOT NULL DEFAULT FALSE,
+      frase_exento TEXT,
+      orden INT NOT NULL DEFAULT 0,
+      creado_en TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS series_facturacion (
+      tipo TEXT PRIMARY KEY,
+      serie TEXT NOT NULL,
+      anio INT NOT NULL,
+      num_siguiente INT NOT NULL DEFAULT 1,
+      orden INT NOT NULL DEFAULT 0
+    );
+    ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS igic_traslado_id INT;
+    ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS igic_comision_tipo_id INT;
+    ALTER TABLE extras ADD COLUMN IF NOT EXISTS igic_tipo_id INT;
+  `);
+  var anio = anioCanarias();
+  var cfg = (await pool.query('SELECT * FROM contab_config_fiscal WHERE id=1')).rows[0] || {};
+  // Tipos de IGIC de partida: los dos que había (general y especial) + tipo cero + exento
+  var hay = await pool.query('SELECT COUNT(*)::int AS n FROM tipos_igic');
+  if (hay.rows[0].n === 0) {
+    var gen = await pool.query("INSERT INTO tipos_igic (nombre, porcentaje, exento, orden) VALUES ('General', $1, FALSE, 1) RETURNING id",
+      [cfg.igic_general !== null && cfg.igic_general !== undefined ? cfg.igic_general : 7]);
+    await pool.query("INSERT INTO tipos_igic (nombre, porcentaje, exento, orden) VALUES ('Especial', $1, FALSE, 2), ('Tipo cero', 0, FALSE, 3), ('Exento', NULL, TRUE, 4)",
+      [cfg.igic_especial !== null && cfg.igic_especial !== undefined ? cfg.igic_especial : null]);
+    await pool.query('UPDATE contab_config_fiscal SET igic_traslado_id = COALESCE(igic_traslado_id, $1), igic_comision_tipo_id = COALESCE(igic_comision_tipo_id, $1) WHERE id=1', [gen.rows[0].id]);
+  }
+  // Un extra sin IGIC elegido lleva el del traslado (por defecto, General)
+  await pool.query('UPDATE extras SET igic_tipo_id = (SELECT igic_traslado_id FROM contab_config_fiscal WHERE id=1) WHERE igic_tipo_id IS NULL');
+  // Series de partida: siguen el número real de hoy
+  var cont = (await pool.query('SELECT contador_facturas FROM configuracion_facturacion WHERE id=1')).rows[0];
+  var numCliente = (cont && cont.contador_facturas ? parseInt(cont.contador_facturas, 10) : 0) + 1;
+  var letras = String(cfg.serie_facturacion || 'TGC').trim().toUpperCase() || 'TGC';
+  var numComun = parseInt(cfg.num_siguiente, 10) || 1;
+  await pool.query(
+    `INSERT INTO series_facturacion (tipo, serie, anio, num_siguiente, orden) VALUES
+       ('cliente', $1, $2, $3, 1), ('rectificativa', $1 || '-R', $2, 1, 2),
+       ('comision', $1 || '-COM', $2, $4, 3), ('retencion', $1 || '-RET', $2, $4, 4)
+     ON CONFLICT (tipo) DO NOTHING`, [letras, anio, numCliente, numComun]);
+}
+
 // GET config fiscal
 app.get('/admin/contabilidad/config-fiscal', requireAdmin, asyncHandler(async function(req, res) {
   var row = await pool.query('SELECT * FROM contab_config_fiscal WHERE id=1');
-  res.json(row.rows[0] || {});
+  var cfg = row.rows[0] || {};
+  // (10/12/2026) Tipos de IGIC (con «en uso») y series de numeración por tipo de documento
+  cfg.tipos_igic = await leerTiposIgic();
+  cfg.anio_actual = anioCanarias();
+  cfg.series = (await pool.query('SELECT tipo, serie, anio, num_siguiente FROM series_facturacion ORDER BY orden, tipo')).rows.map(function(s) {
+    // Si el año ya cambió y aún no se ha hecho ningún documento, el siguiente es el 1
+    return { tipo: s.tipo, titulo: TITULOS_SERIES[s.tipo] || s.tipo, serie: s.serie, num_siguiente: s.anio === cfg.anio_actual ? s.num_siguiente : 1 };
+  });
+  res.json(cfg);
 }));
 
 // POST config fiscal
+// (10/12/2026) Guarda también los tipos de IGIC, el IGIC del traslado y las series de numeración.
 app.post('/admin/contabilidad/config-fiscal', requireAdmin, asyncHandler(async function(req, res) {
-  var { comision_por_defecto, modo_facturacion, igic_general, igic_especial, noshow_igic, serie_facturacion, num_siguiente, emails_gestoria } = req.body;
-  await pool.query(
-    'UPDATE contab_config_fiscal SET comision_por_defecto=$1, modo_facturacion=$2, igic_general=$3, igic_especial=$4, noshow_igic=$5, serie_facturacion=$6, num_siguiente=$7, emails_gestoria=$8 WHERE id=1',
-    [parseFloat(comision_por_defecto || 0), modo_facturacion || 'yo_emito', parseFloat(igic_general || 7), igic_especial ? parseFloat(igic_especial) : null, noshow_igic || 'sujeto', serie_facturacion || 'TGC', parseInt(num_siguiente || 1), emails_gestoria || null]
-  );
+  var b = req.body || {};
+  var tipos = Array.isArray(b.tipos_igic) ? b.tipos_igic : [];
+  var series = Array.isArray(b.series) ? b.series : [];
+  var anio = anioCanarias();
+
+  // ── Comprobaciones de los tipos de IGIC ──
+  if (!tipos.length) return res.json({ ok: false, error: 'Tiene que haber al menos un tipo de IGIC.' });
+  var nombresVistos = {};
+  for (var i = 0; i < tipos.length; i++) {
+    var t = tipos[i];
+    t.nombre = String(t.nombre || '').trim();
+    t.exento = !!t.exento;
+    t.frase_exento = t.exento ? (String(t.frase_exento || '').trim() || null) : null;
+    if (!t.nombre) return res.json({ ok: false, error: 'Hay un tipo de IGIC sin nombre.' });
+    var clave = t.nombre.toLowerCase();
+    if (nombresVistos[clave]) return res.json({ ok: false, error: 'Hay dos tipos de IGIC con el nombre «' + t.nombre + '».' });
+    nombresVistos[clave] = true;
+    if (t.exento || t.porcentaje === null || t.porcentaje === undefined || String(t.porcentaje).trim() === '') {
+      t.porcentaje = null;
+    } else {
+      var pc = parseFloat(String(t.porcentaje).replace(',', '.'));
+      if (isNaN(pc) || pc < 0 || pc > 100) return res.json({ ok: false, error: 'El % del tipo «' + t.nombre + '» no es válido (de 0 a 100).' });
+      t.porcentaje = pc;
+    }
+  }
+  var tipoTraslado = tipos.find(function(t) { return t.key === b.igic_traslado_key; });
+  if (!tipoTraslado) return res.json({ ok: false, error: 'Elige el IGIC del traslado.' });
+  if (!tipoTraslado.exento && tipoTraslado.porcentaje === null) return res.json({ ok: false, error: 'El IGIC del traslado tiene que tener un % (o estar marcado como exento).' });
+
+  // ── Comprobaciones de las series ──
+  var seriesValidas = {};
+  var letrasVistas = {};
+  for (var j = 0; j < series.length; j++) {
+    var s = series[j];
+    if (!TITULOS_SERIES[s.tipo]) continue;
+    var letras = String(s.serie || '').trim().toUpperCase();
+    if (!/^[A-Z0-9-]{1,20}$/.test(letras)) return res.json({ ok: false, error: TITULOS_SERIES[s.tipo] + ': la serie solo puede llevar letras, números y guion (-), sin espacios.' });
+    if (letrasVistas[letras]) return res.json({ ok: false, error: 'Dos tipos de documento no pueden tener la misma serie («' + letras + '»).' });
+    letrasVistas[letras] = true;
+    var num = parseInt(s.num_siguiente, 10);
+    if (!(num >= 1 && num <= 99999) || String(num) !== String(s.num_siguiente).trim()) return res.json({ ok: false, error: TITULOS_SERIES[s.tipo] + ': el número siguiente tiene que ser un número entero de 1 a 99999.' });
+    var usado = await ultimoNumeroUsado(letras, anio);
+    if (num <= usado) return res.json({ ok: false, error: TITULOS_SERIES[s.tipo] + ': el número ' + String(num).padStart(5, '0') + ' de la serie ' + letras + ' ya se usó en ' + anio + '. El siguiente libre es el ' + String(usado + 1).padStart(5, '0') + '.' });
+    seriesValidas[s.tipo] = { serie: letras, num: num };
+  }
+
+  var client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Tipos de IGIC: borrar los que se quitaron (si no están en uso), cambiar los que hay y crear los nuevos
+    var existentes = (await client.query('SELECT id, nombre FROM tipos_igic')).rows;
+    var mapa = {};
+    for (var m = 0; m < tipos.length; m++) {
+      var tt = tipos[m];
+      if (tt.id && existentes.some(function(e) { return e.id === parseInt(tt.id, 10); })) {
+        await client.query('UPDATE tipos_igic SET nombre=$1, porcentaje=$2, exento=$3, frase_exento=$4, orden=$5 WHERE id=$6',
+          [tt.nombre, tt.porcentaje, tt.exento, tt.frase_exento, m + 1, parseInt(tt.id, 10)]);
+        mapa[tt.key] = parseInt(tt.id, 10);
+      } else {
+        var ins = await client.query('INSERT INTO tipos_igic (nombre, porcentaje, exento, frase_exento, orden) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+          [tt.nombre, tt.porcentaje, tt.exento, tt.frase_exento, m + 1]);
+        mapa[tt.key] = ins.rows[0].id;
+      }
+    }
+    await client.query('UPDATE contab_config_fiscal SET igic_traslado_id=$1 WHERE id=1', [mapa[b.igic_traslado_key]]);
+    var idsFinales = Object.keys(mapa).map(function(k2) { return mapa[k2]; });
+    var aBorrar = existentes.filter(function(e) { return idsFinales.indexOf(e.id) === -1; }).map(function(e) { return e.id; });
+    if (aBorrar.length) {
+      var enUso2 = await idsTiposIgicEnUso(client);
+      var bloqueado = aBorrar.find(function(id) { return enUso2[id]; });
+      if (bloqueado) {
+        var nom = existentes.find(function(e) { return e.id === bloqueado; }).nombre;
+        await client.query('ROLLBACK');
+        return res.json({ ok: false, error: 'El tipo de IGIC «' + nom + '» está en uso (' + enUso2[bloqueado] + ') y no se puede borrar.' });
+      }
+      await client.query('DELETE FROM tipos_igic WHERE id = ANY($1::int[])', [aBorrar]);
+    }
+    // Series
+    for (var tipoS in seriesValidas) {
+      await client.query('UPDATE series_facturacion SET serie=$1, num_siguiente=$2, anio=$3 WHERE tipo=$4',
+        [seriesValidas[tipoS].serie, seriesValidas[tipoS].num, anio, tipoS]);
+    }
+    // El resto de la configuración, como antes
+    await client.query(
+      'UPDATE contab_config_fiscal SET comision_por_defecto=$1, modo_facturacion=$2, noshow_igic=$3, emails_gestoria=$4 WHERE id=1',
+      [parseFloat(b.comision_por_defecto || 0), b.modo_facturacion || 'yo_emito', b.noshow_igic || 'sujeto', b.emails_gestoria || null]
+    );
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (e2) {}
+    throw e;
+  } finally {
+    client.release();
+  }
   res.json({ ok: true });
 }));
 
@@ -24024,6 +24253,10 @@ setInterval(revisarEmergencias, 60 * 1000);
 
 // ─── Arranque ─────────────────────────────────────────────────────────────────
 initSchema()
+  .then(function () {
+    // (10/12/2026) Series de numeración y tipos de IGIC (si falla, la web arranca igual)
+    return initSeriesEIgic().catch(function (e) { console.error('initSeriesEIgic:', e.message); });
+  })
   .then(function () {
     purgarAsistenciaTerminada(); // (17/11/2026)
     app.listen(PORT, function () {
