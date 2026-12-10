@@ -168,6 +168,28 @@ table.tabla-precios input {
    las celdas de la tabla del texto sí parten las líneas: la tabla respeta el marco, como en Textos de interfaz */
 #hueco-editor-legal .editor-legal th, #hueco-editor-legal .editor-legal td { white-space:normal; padding:6px 8px; border:1px solid var(--gris-borde); }
 #hueco-editor-legal .editor-legal th { color:inherit; font-weight:600; text-align:center; }
+/* (10/12/2026) Configuración fiscal: recuadros de tipos de IGIC y de series */
+.fiscal-caja { background: var(--gris-fondo); border: 1px solid var(--gris-borde); border-radius: 8px; padding: 10px 12px; }
+.fiscal-caja .etiqueta { font-size: 11px; margin-bottom: 3px; }
+.fiscal-fila-igic { display: flex; gap: 8px; align-items: flex-end; }
+.fiscal-fila-igic .fi-nombre { flex: 1; min-width: 0; }
+.fiscal-fila-igic .fi-pct { width: 80px; }
+.fiscal-fila-igic .fi-acciones { display: flex; gap: 8px; align-items: center; height: 40px; }
+.fiscal-exento { font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.fiscal-borrar { background: #6b7280; color: #fff; border: none; border-radius: 4px; width: 30px; height: 26px; cursor: pointer; font-size: 13px; }
+.fiscal-borrar:disabled { background: #b8bcc4; cursor: not-allowed; opacity: 0.7; }
+.fiscal-serie-titulo { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.fiscal-nueva { font-size: 9px; font-weight: 700; color: #2563eb; background: #e8f0fe; border-radius: 3px; padding: 1px 5px; margin-left: 6px; vertical-align: middle; }
+.fiscal-fila-serie { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.fiscal-fila-serie .fs-serie { width: 100px; }
+.fiscal-fila-serie .fs-num { width: 80px; }
+.fiscal-asi { font-size: 12px; padding-bottom: 10px; }
+.fiscal-asi .fiscal-asi-num { font-family: 'JetBrains Mono', monospace; }
+@media (max-width: 600px) {
+  .fiscal-fila-igic { flex-wrap: wrap; }
+  .fiscal-fila-igic .fi-acciones { width: 100%; height: auto; }
+  .fiscal-asi { width: 100%; padding-bottom: 0; }
+}
 </style>
 </head>
 <body>
@@ -2128,6 +2150,12 @@ table.tabla-precios input {
             <label class="etiqueta">Precio (€) — 0 = gratis</label>
             <input type="number" id="extra-precio" class="campo" step="0.01" min="0" placeholder="0.00" style="width:140px;">
           </div>
+          <!-- (10/12/2026) IGIC de cada extra: de la lista de Tipos de IGIC de Configuración fiscal -->
+          <div style="margin-bottom:12px;">
+            <label class="etiqueta">IGIC de este extra (solo interno)</label>
+            <select id="extra-igic" class="campo"></select>
+            <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Los tipos se configuran en &#128210; Contabilidad &#8594; &#9881; Configuraci&#243;n fiscal. Confirmar con gestor&#237;a.</p>
+          </div>
           <div style="margin-bottom:12px;">
             <label class="etiqueta">Nota para el chofer (opcional)</label>
             <input type="text" id="extra-notas" class="campo" placeholder="Ej: Grupo 0 homologado">
@@ -2315,13 +2343,16 @@ table.tabla-precios input {
               <input type="number" id="fiscal-comision-defecto" class="campo" step="0.01" min="0" placeholder="Ej: 5.00" style="max-width:160px;">
               <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Importe que cobras al conductor por cada viaje. Se precarga en todas las comisiones autom&#225;ticamente.</p>
             </div>
-            <div>
-              <label class="etiqueta">Tipo IGIC general (%)</label>
-              <input type="number" id="fiscal-igic-general" class="campo" value="7" step="0.1" min="0" max="100">
+            <!-- (10/12/2026) Tipos de IGIC: lista editable. Sustituye a «Tipo IGIC general» y «Tipo IGIC especial». -->
+            <div style="grid-column:1/-1;">
+              <label class="etiqueta">Tipos de IGIC</label>
+              <div id="fiscal-tipos-igic" style="display:flex;flex-direction:column;gap:8px;"></div>
+              <button type="button" class="boton-costa" style="font-size:0.82rem;padding:6px 12px;margin-top:8px;" onclick="anadirTipoIgic()">+ A&#241;adir tipo de IGIC</button>
             </div>
-            <div>
-              <label class="etiqueta">Tipo IGIC especial (%) - si aplica</label>
-              <input type="number" id="fiscal-igic-especial" class="campo" placeholder="Dejar vac&#237;o si no aplica" step="0.1" min="0" max="100">
+            <div style="grid-column:1/-1;">
+              <label class="etiqueta">IGIC del traslado (lo que marca el tax&#237;metro)</label>
+              <select id="fiscal-igic-traslado" class="campo"></select>
+              <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">El IGIC de cada extra se elige en Extras. Un tipo en uso no se puede borrar (&#128465;&#65039; gris). Confirmar con gestor&#237;a.</p>
             </div>
             <div style="grid-column:1/-1;">
               <label class="etiqueta">Tratamiento fiscal del dep&#243;sito no-show</label>
@@ -2331,13 +2362,11 @@ table.tabla-precios input {
               </select>
               <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Confirmar con gestor&#237;a.</p>
             </div>
-            <div>
-              <label class="etiqueta">Serie de facturaci&#243;n</label>
-              <input type="text" id="fiscal-serie" class="campo" placeholder="Ej: TGC" style="max-width:120px;">
-            </div>
-            <div>
-              <label class="etiqueta">Num. siguiente factura</label>
-              <input type="number" id="fiscal-num-siguiente" class="campo" value="1" min="1" style="max-width:140px;">
+            <!-- (10/12/2026) Series de numeración: un recuadro por tipo de documento, cada uno con su contador. -->
+            <div style="grid-column:1/-1;">
+              <label class="etiqueta">Series de numeraci&#243;n de las facturas</label>
+              <div id="fiscal-series" style="display:flex;flex-direction:column;gap:8px;"></div>
+              <p style="font-size:11px;color:var(--texto-muted);margin:6px 0 0;">Cada tipo lleva su propio contador. Formato SERIE/A&#209;O/00001. El a&#241;o lo pone el programa solo y cada a&#241;o nuevo el n&#250;mero vuelve a 00001. Confirmar las series con gestor&#237;a.</p>
             </div>
             <div style="grid-column:1/-1;">
               <label class="etiqueta">Emails de la gestor&#237;a</label>
@@ -12412,6 +12441,17 @@ function abrirFormularioExtra(id) {
     document.getElementById('extra-notas').value = ex.notas_chofer || '';
     document.getElementById('extra-en-asistente').checked = !!ex.en_asistente;
   }
+  // (10/12/2026) IGIC de este extra: la lista sale de Configuración fiscal; sin elegir, el del traslado
+  var selIgic = document.getElementById('extra-igic');
+  selIgic.innerHTML = '<option value="">Cargando...</option>';
+  var exIgic = id === null ? null : (extrasCache.find(function (e) { return e.id === id; }) || {}).igic_tipo_id;
+  fetch('/admin/contabilidad/config-fiscal').then(function (r) { return r.json(); }).then(function (cfg) {
+    var elegido = exIgic || cfg.igic_traslado_id;
+    selIgic.innerHTML = (cfg.tipos_igic || []).map(function (t) {
+      var usable = t.exento || t.porcentaje !== null;
+      return '<option value="' + t.id + '"' + (usable ? '' : ' disabled') + (t.id === elegido ? ' selected' : '') + '>' + escTxtIgic(textoTipoIgic(t)) + '</option>';
+    }).join('');
+  }).catch(function () { selIgic.innerHTML = '<option value="">No se pudo cargar</option>'; });
   document.getElementById('modal-extra').classList.remove('oculto');
 }
 
@@ -12435,7 +12475,7 @@ function guardarExtra() {
   fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nombre: nombre, precio: precio, bloque: bloque, tipo_seleccion: tipo_seleccion, notas_chofer: notas_chofer, depende_chofer: dependeChofer, en_asistente: en_asistente })
+    body: JSON.stringify({ nombre: nombre, precio: precio, bloque: bloque, tipo_seleccion: tipo_seleccion, notas_chofer: notas_chofer, depende_chofer: dependeChofer, en_asistente: en_asistente, igic_tipo_id: document.getElementById('extra-igic').value || undefined })
   }).then(function (r) { return r.json(); }).then(function (d) {
     if (d.ok) {
       cerrarModalExtra();
@@ -13457,20 +13497,125 @@ function exportarGastosCSV() {
 }
 
 // -- CONFIG FISCAL --
+// (10/12/2026) Tipos de IGIC (lista editable), IGIC del traslado y series de numeración por tipo de documento
+var _tiposIgic = [];      // [{key, id, nombre, porcentaje, exento, frase_exento, en_uso}]
+var _seriesFiscal = [];   // [{tipo, titulo, serie, num_siguiente}]
+var _anioFiscal = new Date().getFullYear();
+var _contTipoNuevo = 0;
+
+function escTxtIgic(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function pctTxtIgic(n) { return String(n).replace('.', ','); }
+function textoTipoIgic(t) {
+  var nombre = (t.nombre || '').trim() || '(sin nombre)';
+  if (t.exento) return nombre + ' (exento)';
+  if (t.porcentaje === null || t.porcentaje === '' || t.porcentaje === undefined) return nombre + ' (sin %)';
+  return nombre + ' (' + pctTxtIgic(t.porcentaje) + ' %)';
+}
+
 function cargarConfigFiscal() {
   fetch('/admin/contabilidad/config-fiscal')
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.modo_facturacion)     document.getElementById('fiscal-modo-facturacion').value = d.modo_facturacion;
       if (d.comision_por_defecto != null) document.getElementById('fiscal-comision-defecto').value = d.comision_por_defecto;
-      if (d.igic_general != null) document.getElementById('fiscal-igic-general').value = d.igic_general;
-      if (d.igic_especial)        document.getElementById('fiscal-igic-especial').value = d.igic_especial;
       if (d.noshow_igic)          document.getElementById('fiscal-noshow-igic').value = d.noshow_igic;
-      if (d.serie_facturacion)    document.getElementById('fiscal-serie').value = d.serie_facturacion;
-      if (d.num_siguiente)        document.getElementById('fiscal-num-siguiente').value = d.num_siguiente;
       if (d.emails_gestoria) cargarEmailsGestoria(d.emails_gestoria);
+      _anioFiscal = d.anio_actual || _anioFiscal;
+      _tiposIgic = (d.tipos_igic || []).map(function(t) {
+        return { key: 'id:' + t.id, id: t.id, nombre: t.nombre, porcentaje: t.porcentaje, exento: !!t.exento, frase_exento: t.frase_exento || '', en_uso: t.en_uso };
+      });
+      _seriesFiscal = d.series || [];
+      pintarTiposIgic();
+      pintarSelectTraslado(d.igic_traslado_id ? 'id:' + d.igic_traslado_id : null);
+      pintarSeriesFiscal();
     })
     .catch(function() {});
+}
+
+function pintarTiposIgic() {
+  var cont = document.getElementById('fiscal-tipos-igic');
+  var claveTraslado = document.getElementById('fiscal-igic-traslado').value;
+  cont.innerHTML = _tiposIgic.map(function(t, i) {
+    var enUso = t.en_uso || (t.key === claveTraslado ? 'es el IGIC del traslado' : null);
+    return '<div class="fiscal-caja">' +
+      '<div class="fiscal-fila-igic">' +
+        '<div class="fi-nombre"><label class="etiqueta">Nombre</label>' +
+          '<input type="text" class="campo" value="' + escTxtIgic(t.nombre) + '" oninput="cambioTipoIgic(' + i + ',\'nombre\',this.value)"></div>' +
+        '<div class="fi-pct"><label class="etiqueta">%</label>' +
+          '<input type="number" class="campo" step="0.01" min="0" max="100" value="' + (t.exento || t.porcentaje === null || t.porcentaje === undefined ? '' : t.porcentaje) + '"' + (t.exento ? ' disabled' : '') + ' oninput="cambioTipoIgic(' + i + ',\'porcentaje\',this.value)"></div>' +
+        '<div class="fi-acciones">' +
+          '<label class="fiscal-exento"><input type="checkbox"' + (t.exento ? ' checked' : '') + ' onchange="cambioTipoIgic(' + i + ',\'exento\',this.checked)"> Exento</label>' +
+          '<button type="button" class="fiscal-borrar"' + (enUso ? ' disabled title="En uso: ' + escTxtIgic(enUso) + '. No se puede borrar."' : ' title="Borrar este tipo"') + ' onclick="borrarTipoIgic(' + i + ')">&#128465;&#65039;</button>' +
+        '</div>' +
+      '</div>' +
+      (t.exento ? '<div style="margin-top:8px;"><label class="etiqueta">Frase que sale en la factura (la da la gestor&#237;a)</label>' +
+        '<input type="text" class="campo" placeholder="Ej: Operaci&#243;n exenta de IGIC seg&#250;n ..." value="' + escTxtIgic(t.frase_exento) + '" oninput="cambioTipoIgic(' + i + ',\'frase_exento\',this.value)"></div>' : '') +
+    '</div>';
+  }).join('');
+}
+
+function pintarSelectTraslado(claveElegida) {
+  var sel = document.getElementById('fiscal-igic-traslado');
+  var actual = claveElegida || sel.value;
+  sel.innerHTML = _tiposIgic.map(function(t) {
+    var usable = t.exento || (t.porcentaje !== null && t.porcentaje !== '' && t.porcentaje !== undefined);
+    return '<option value="' + t.key + '"' + (usable ? '' : ' disabled') + (t.key === actual ? ' selected' : '') + '>' + escTxtIgic(textoTipoIgic(t)) + '</option>';
+  }).join('');
+  sel.onchange = function() { pintarTiposIgic(); };
+}
+
+function cambioTipoIgic(i, campo, valor) {
+  var t = _tiposIgic[i];
+  if (!t) return;
+  if (campo === 'porcentaje') t.porcentaje = valor === '' ? null : valor;
+  else t[campo] = valor;
+  if (campo === 'exento') { pintarTiposIgic(); }
+  pintarSelectTraslado();
+}
+
+function anadirTipoIgic() {
+  _contTipoNuevo++;
+  _tiposIgic.push({ key: 'nuevo:' + _contTipoNuevo, id: null, nombre: '', porcentaje: null, exento: false, frase_exento: '', en_uso: null });
+  pintarTiposIgic();
+  pintarSelectTraslado();
+  var cajas = document.querySelectorAll('#fiscal-tipos-igic .fiscal-caja');
+  var ultima = cajas[cajas.length - 1];
+  if (ultima) ultima.querySelector('input').focus();
+}
+
+function borrarTipoIgic(i) {
+  var t = _tiposIgic[i];
+  if (!t || t.en_uso || t.key === document.getElementById('fiscal-igic-traslado').value) return;
+  _tiposIgic.splice(i, 1);
+  pintarTiposIgic();
+  pintarSelectTraslado();
+}
+
+function numeroSerieTxt(serie, num) {
+  var n = parseInt(num, 10);
+  return (serie || '').trim().toUpperCase() + '/' + _anioFiscal + '/' + (n >= 1 ? String(n).padStart(5, '0') : '-----');
+}
+
+function pintarSeriesFiscal() {
+  var cont = document.getElementById('fiscal-series');
+  cont.innerHTML = _seriesFiscal.map(function(s, i) {
+    return '<div class="fiscal-caja">' +
+      '<div class="fiscal-serie-titulo">' + escTxtIgic(s.titulo) + (s.tipo === 'rectificativa' ? '<span class="fiscal-nueva">NUEVA</span>' : '') + '</div>' +
+      '<div class="fiscal-fila-serie">' +
+        '<div class="fs-serie"><label class="etiqueta">Serie</label><input type="text" class="campo" maxlength="20" value="' + escTxtIgic(s.serie) + '" oninput="cambioSerieFiscal(' + i + ',\'serie\',this.value)"></div>' +
+        '<div class="fs-num"><label class="etiqueta">N&#250;m. siguiente</label><input type="number" class="campo" min="1" max="99999" step="1" value="' + escTxtIgic(s.num_siguiente) + '" oninput="cambioSerieFiscal(' + i + ',\'num_siguiente\',this.value)"></div>' +
+        '<div class="fiscal-asi"><span class="etiqueta" style="margin-bottom:2px;">As&#237; saldr&#225;</span><span class="fiscal-asi-num" id="fiscal-asi-' + i + '">' + escTxtIgic(numeroSerieTxt(s.serie, s.num_siguiente)) + '</span></div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+}
+
+function cambioSerieFiscal(i, campo, valor) {
+  var s = _seriesFiscal[i];
+  if (!s) return;
+  s[campo] = valor;
+  var el = document.getElementById('fiscal-asi-' + i);
+  if (el) el.textContent = numeroSerieTxt(s.serie, s.num_siguiente);
 }
 
 function guardarConfigFiscal() {
@@ -13478,11 +13623,10 @@ function guardarConfigFiscal() {
   var payload = {
     comision_por_defecto: parseFloat(document.getElementById('fiscal-comision-defecto').value || 0),
     modo_facturacion:  document.getElementById('fiscal-modo-facturacion').value,
-    igic_general:      parseFloat(document.getElementById('fiscal-igic-general').value || 7),
-    igic_especial:     document.getElementById('fiscal-igic-especial').value || null,
     noshow_igic:       document.getElementById('fiscal-noshow-igic').value,
-    serie_facturacion: document.getElementById('fiscal-serie').value.trim(),
-    num_siguiente:     parseInt(document.getElementById('fiscal-num-siguiente').value || 1),
+    tipos_igic:        _tiposIgic.map(function(t) { return { key: t.key, id: t.id, nombre: t.nombre, porcentaje: t.porcentaje, exento: t.exento, frase_exento: t.frase_exento }; }),
+    igic_traslado_key: document.getElementById('fiscal-igic-traslado').value,
+    series:            _seriesFiscal.map(function(s) { return { tipo: s.tipo, serie: s.serie, num_siguiente: s.num_siguiente }; }),
     emails_gestoria:   Array.from(document.querySelectorAll('#lista-emails-gestoria span')).map(function(s){return s.textContent.trim();}).join(',')
   };
   fetch('/admin/contabilidad/config-fiscal', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) })
@@ -13491,7 +13635,12 @@ function guardarConfigFiscal() {
       aviso.style.display = 'block';
       aviso.style.color = d.ok ? 'var(--verde-ok)' : 'var(--rojo-error)';
       aviso.textContent = d.ok ? 'Guardado correctamente.' : (d.error || 'Error al guardar.');
-      setTimeout(function() { aviso.style.display = 'none'; }, 3000);
+      if (d.ok) { cargarConfigFiscal(); setTimeout(function() { aviso.style.display = 'none'; }, 3000); }
+    })
+    .catch(function() {
+      aviso.style.display = 'block';
+      aviso.style.color = 'var(--rojo-error)';
+      aviso.textContent = 'Error al guardar.';
     });
 }
 
