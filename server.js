@@ -2050,6 +2050,9 @@ async function initSchema() {
     { clave: 'por_fac_email', contexto: 'Factura a nombre de una empresa: etiqueta del campo email de la empresa', es: 'Email de la empresa' },
     { clave: 'por_fac_falta', contexto: 'Aviso al guardar «Mis datos» si falta un campo de la factura de empresa. {campo} = nombre del campo (no traducir la marca entre llaves)', es: 'Para la factura a nombre de una empresa falta: {campo}' },
     { clave: 'por_fac_email_invalido', contexto: 'Aviso al guardar «Mis datos» si el email de la empresa no es válido', es: 'El email de la empresa no es válido.' },
+    { clave: 'por_fac_activado', contexto: 'Factura a nombre de una empresa: aviso de que está activada, con el recuadro cerrado', es: '✓ Activado' },
+    { clave: 'por_fac_ver_datos', contexto: 'Factura a nombre de una empresa: botón para abrir los datos (el programa añade ▼)', es: 'Ver o cambiar los datos' },
+    { clave: 'por_fac_ocultar_datos', contexto: 'Factura a nombre de una empresa: botón para cerrar los datos (el programa añade ▲)', es: 'Ocultar los datos' },
   ];
   for (const tx of TEXTOS_PORTAL_CLIENTE) {
     await pool.query(
