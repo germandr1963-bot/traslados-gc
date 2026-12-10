@@ -3167,6 +3167,20 @@ async function initSchema() {
     );
   `);
 
+  // (10/12/2026) Lo que apunta el chofer al pulsar «🏁 Servicio terminado»: lo que marcó el taxímetro
+  // (tal cual, con el IGIC incluido) y los extras que usó el cliente. Es la base de la factura por emitir.
+  // extras: [{ extra_id, nombre, cantidad, precio_unidad, reservado }] (copia en el momento del cierre)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS cierres_servicio (
+      reserva_id INT PRIMARY KEY REFERENCES reservas(id) ON DELETE CASCADE,
+      conductor_id INT,
+      importe_taximetro NUMERIC(10,2) NOT NULL,
+      extras JSONB NOT NULL DEFAULT '[]'::jsonb,
+      total_cobrado NUMERIC(10,2) NOT NULL,
+      creado_en TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
   // ─── Asistencia especial (16/11/2026) ────────────────────────────────────
   // reservas_asistencia: qué asistencia pidió cada reserva (dato de salud: se borra al terminar el viaje).
   // consentimientos_asistencia: registro del consentimiento (quién, cuándo, en nombre de quién y el texto exacto
@@ -12734,6 +12748,40 @@ app.get('/v/:codigo', asyncHandler(async (req, res) => {
   res.redirect(`${BASE_URL}/valorar?token=${row.token_valoracion}`);
 }));
 
+// ─── (10/12/2026) Chofer: ventana «🏁 Servicio terminado» ──────────────────────
+// Extras que se pueden apuntar al cerrar el viaje: los reservados (con su cantidad y el precio de la reserva)
+// y los que este chofer ofrece en su coche (gratis o de pago, con el precio de la plataforma).
+async function extrasParaCierre(reservaId, choferId) {
+  const reservados = await pool.query(
+    `SELECT re.extra_id, e.nombre, COUNT(*)::int AS cantidad, MAX(re.precio_en_reserva) AS precio
+       FROM reservas_extras re JOIN extras e ON e.id = re.extra_id
+      WHERE re.reserva_id = $1 GROUP BY re.extra_id, e.nombre ORDER BY MIN(re.id)`, [reservaId]);
+  const ofrecidos = await pool.query(
+    `SELECT e.id AS extra_id, e.nombre, CASE WHEN ce.estado = 'pago' THEN e.precio ELSE 0 END AS precio
+       FROM conductor_extras ce JOIN extras e ON e.id = ce.extra_id
+      WHERE ce.conductor_id = $1 AND ce.estado IN ('gratis', 'pago') AND e.activo = TRUE
+        AND COALESCE(e.tipo_seleccion, 'checkbox') <> 'informativo'
+      ORDER BY e.depende_chofer DESC, e.bloque, e.orden, e.id`, [choferId]);
+  const lista = reservados.rows.map(function (x) {
+    return { extra_id: x.extra_id, nombre: x.nombre, cantidad: x.cantidad, precio_unidad: parseFloat(x.precio) || 0, reservado: true };
+  });
+  ofrecidos.rows.forEach(function (x) {
+    if (!lista.some(function (l) { return l.extra_id === x.extra_id; })) {
+      lista.push({ extra_id: x.extra_id, nombre: x.nombre, cantidad: 1, precio_unidad: parseFloat(x.precio) || 0, reservado: false });
+    }
+  });
+  return lista;
+}
+
+app.get('/chofer/reservas/:id/cierre', requireChofer, asyncHandler(async (req, res) => {
+  const q = await pool.query(
+    `SELECT id, numero_reserva, origen, destino FROM reservas WHERE id = $1 AND conductor_id = $2 AND estado = 'confirmada'`,
+    [req.params.id, req.session.choferId]);
+  if (!q.rows.length) return res.status(400).json({ error: 'No se puede completar esta reserva.' });
+  res.json({ numero_reserva: q.rows[0].numero_reserva, origen: q.rows[0].origen, destino: q.rows[0].destino,
+    extras: await extrasParaCierre(q.rows[0].id, req.session.choferId) });
+}));
+
 // ─── Chofer: marcar servicio como completado ──────────────────────────────────
 app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (req, res) => {
   // Verificar que la reserva pertenece a este chofer y está confirmada
@@ -12748,6 +12796,22 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
   );
   if (!check.rows.length) return res.status(400).json({ error: 'No se puede completar esta reserva.' });
   const r = check.rows[0];
+
+  // (10/12/2026) Lo que apunta el chofer: importe del taxímetro (tal cual) y extras usados.
+  // Los precios no los manda el móvil: salen de la reserva y de la lista de extras del chofer.
+  const importeTxt = String((req.body && req.body.importe_taximetro) || '').trim().replace(/\s/g, '').replace(',', '.');
+  const importeTaximetro = /^\d{1,5}(\.\d{1,2})?$/.test(importeTxt) ? parseFloat(importeTxt) : NaN;
+  if (!(importeTaximetro > 0)) return res.status(400).json({ error: 'Escribe el importe que marca el taxímetro.' });
+  const marcados = Array.isArray(req.body && req.body.extras) ? req.body.extras.map(function (x) { return parseInt(x, 10); }) : [];
+  const posibles = await extrasParaCierre(r.id, req.session.choferId);
+  const usados = posibles.filter(function (x) { return marcados.indexOf(x.extra_id) !== -1; });
+  const totalExtras = usados.reduce(function (t, x) { return t + x.precio_unidad * x.cantidad; }, 0);
+  const totalCobrado = Math.round((importeTaximetro + totalExtras) * 100) / 100;
+  await pool.query(
+    `INSERT INTO cierres_servicio (reserva_id, conductor_id, importe_taximetro, extras, total_cobrado)
+     VALUES ($1, $2, $3, $4::jsonb, $5)
+     ON CONFLICT (reserva_id) DO UPDATE SET conductor_id = $2, importe_taximetro = $3, extras = $4::jsonb, total_cobrado = $5, creado_en = NOW()`,
+    [r.id, req.session.choferId, importeTaximetro, JSON.stringify(usados), totalCobrado]);
 
   // Generar token único de valoración
   const token = crypto.randomBytes(32).toString('hex');
