@@ -79,6 +79,24 @@
     }
     .caja-liberar { display:none; margin-top:10px; padding:12px; border:1px solid #e0b25a; border-radius:8px; background:#fff8e6; }
     .caja-liberar select, .caja-liberar input { width:100%; box-sizing:border-box; margin-top:6px; padding:8px; border:1px solid #d4c4b0; border-radius:6px; font-size:14px; font-family:inherit; }
+    /* (10/12/2026) Ventana «🏁 Servicio terminado» */
+    .cierre-fondo { position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:9999; display:flex; align-items:flex-end; justify-content:center; }
+    .cierre-caja { background:#fff; width:100%; max-width:440px; border-radius:16px 16px 0 0; padding:20px 18px 16px; max-height:92vh; overflow-y:auto; box-sizing:border-box; }
+    @media (min-width:600px) { .cierre-fondo { align-items:center; } .cierre-caja { border-radius:16px; } }
+    .cierre-titulo { font-size:17px; font-weight:700; color:#1C1815; margin:0 0 4px; }
+    .cierre-sub { font-size:12px; color:#5a6c79; margin-bottom:14px; line-height:1.5; }
+    .cierre-etiqueta { font-size:13px; font-weight:600; color:#1C1815; margin-bottom:6px; display:block; }
+    .cierre-importe { width:100%; box-sizing:border-box; font-size:20px; font-weight:700; padding:10px 12px; border:1px solid var(--borde); border-radius:8px; font-family:inherit; }
+    .cierre-nota { font-size:11px; color:#888; margin:2px 0 8px; }
+    .cierre-chips { display:flex; flex-wrap:wrap; gap:8px; }
+    .cierre-chip { border:1px solid var(--borde); background:#fff; color:#1C1815; border-radius:20px; padding:7px 12px; font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit; margin:0; }
+    .cierre-chip.marcado { background:#C1502E; border-color:#C1502E; color:#fff; }
+    .cierre-total { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--borde); margin-top:16px; padding-top:12px; font-size:14px; }
+    .cierre-total strong { font-size:20px; }
+    .cierre-confirmar { width:100%; background:#C1502E; color:#fff; border:none; border-radius:8px; padding:13px; font-size:15px; font-weight:700; cursor:pointer; margin-top:14px; font-family:inherit; }
+    .cierre-confirmar:disabled { opacity:0.6; cursor:not-allowed; }
+    .cierre-cancelar { width:100%; background:none; border:none; color:#5a6c79; font-size:14px; padding:10px; cursor:pointer; margin-top:4px; font-family:inherit; }
+    .cierre-error { color:#b3261e; font-size:13px; margin-top:10px; display:none; }
   </style>
 </head>
 <body>
@@ -561,24 +579,114 @@
         });
     }
 
+    // (10/12/2026) «🏁 Servicio terminado»: en lugar de la confirmación del navegador, una ventana donde el chofer
+    // apunta lo que marcó el taxímetro y los extras que usó el cliente. El programa suma el total.
+    var _cierre = null;
+    function eur(n) { return n.toFixed(2).replace('.', ',') + ' €'; }
+    function escCierre(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function importeCierre() {
+      var v = (document.getElementById('cierre-importe').value || '').trim().replace(/\s/g, '').replace(',', '.');
+      return /^\d{1,5}(\.\d{1,2})?$/.test(v) ? parseFloat(v) : NaN;
+    }
     function marcarCompletada(reservaId) {
-      if (!confirm('¿Confirmas que el servicio ha finalizado? Se notificará al cliente para que valore el traslado.')) return;
       var btn = document.getElementById('btn-completar-' + reservaId);
-      btn.textContent = 'Procesando...'; btn.disabled = true;
-      fetch('/chofer/reservas/' + reservaId + '/completar', { method: 'POST' })
+      btn.disabled = true;
+      fetch('/chofer/reservas/' + reservaId + '/cierre')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          btn.disabled = false;
+          if (d.error) { alert(d.error); return; }
+          _cierre = { id: reservaId, extras: d.extras || [], marcados: {} };
+          _cierre.extras.forEach(function(x) { if (x.reservado) _cierre.marcados[x.extra_id] = true; });
+          var fondo = document.createElement('div');
+          fondo.className = 'cierre-fondo';
+          fondo.id = 'cierre-fondo';
+          fondo.innerHTML =
+            '<div class="cierre-caja">' +
+              '<div class="cierre-titulo">🏁 Servicio terminado</div>' +
+              '<div class="cierre-sub">' + escCierre(d.numero_reserva) + ' · ' + escCierre(d.origen || '—') + ' → ' + escCierre(d.destino || '—') + '</div>' +
+              '<label class="cierre-etiqueta" for="cierre-importe">Importe del taxímetro (€)</label>' +
+              '<input id="cierre-importe" class="cierre-importe" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" oninput="pintarTotalCierre()">' +
+              (_cierre.extras.length
+                ? '<div class="cierre-etiqueta" style="margin-top:16px;margin-bottom:2px;">Extras usados por el cliente</div>' +
+                  '<div class="cierre-nota">Los reservados ya salen marcados. Toca para añadir o quitar.</div>' +
+                  '<div class="cierre-chips" id="cierre-chips"></div>'
+                : '') +
+              '<div class="cierre-total"><span>Total cobrado al cliente</span><strong id="cierre-total">—</strong></div>' +
+              '<div class="cierre-error" id="cierre-error"></div>' +
+              '<button type="button" class="cierre-confirmar" id="cierre-confirmar" onclick="confirmarCierre()">✅ Confirmar y terminar</button>' +
+              '<button type="button" class="cierre-cancelar" onclick="cerrarVentanaCierre()">Cancelar</button>' +
+            '</div>';
+          document.body.appendChild(fondo);
+          pintarChipsCierre();
+          pintarTotalCierre();
+          document.getElementById('cierre-importe').focus();
+        })
+        .catch(function() { btn.disabled = false; alert('Error de conexión.'); });
+    }
+    function pintarChipsCierre() {
+      var caja = document.getElementById('cierre-chips');
+      if (!caja) return;
+      caja.innerHTML = _cierre.extras.map(function(x) {
+        var m = !!_cierre.marcados[x.extra_id];
+        var precio = x.precio_unidad > 0 ? eur(x.precio_unidad * x.cantidad) : 'Gratis';
+        return '<button type="button" class="cierre-chip' + (m ? ' marcado' : '') + '" onclick="tocarChipCierre(' + x.extra_id + ')">' +
+          (m ? '✓ ' : '+ ') + escCierre(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + ' · ' + precio + '</button>';
+      }).join('');
+    }
+    function tocarChipCierre(extraId) {
+      _cierre.marcados[extraId] = !_cierre.marcados[extraId];
+      pintarChipsCierre();
+      pintarTotalCierre();
+    }
+    function pintarTotalCierre() {
+      var imp = importeCierre();
+      var extras = _cierre.extras.reduce(function(t, x) { return t + (_cierre.marcados[x.extra_id] ? x.precio_unidad * x.cantidad : 0); }, 0);
+      document.getElementById('cierre-total').textContent = isNaN(imp) ? '—' : eur(Math.round((imp + extras) * 100) / 100);
+      if (!isNaN(imp) && imp > 0) document.getElementById('cierre-error').style.display = 'none';
+    }
+    function cerrarVentanaCierre() {
+      var f = document.getElementById('cierre-fondo');
+      if (f) f.remove();
+      _cierre = null;
+    }
+    function confirmarCierre() {
+      var err = document.getElementById('cierre-error');
+      var imp = importeCierre();
+      if (!(imp > 0)) {
+        err.textContent = 'Escribe el importe que marca el taxímetro (por ejemplo 62,40).';
+        err.style.display = 'block';
+        document.getElementById('cierre-importe').focus();
+        return;
+      }
+      err.style.display = 'none';
+      var reservaId = _cierre.id;
+      var bConf = document.getElementById('cierre-confirmar');
+      bConf.disabled = true; bConf.textContent = 'Procesando...';
+      var marcados = Object.keys(_cierre.marcados).filter(function(k) { return _cierre.marcados[k]; }).map(Number);
+      fetch('/chofer/reservas/' + reservaId + '/completar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ importe_taximetro: document.getElementById('cierre-importe').value, extras: marcados })
+      })
         .then(function(r) { return r.json(); })
         .then(function(d) {
           if (d.ok) {
+            cerrarVentanaCierre();
+            var btn = document.getElementById('btn-completar-' + reservaId);
             btn.textContent = '✅ Completado';
             btn.style.background = '#085041';
+            btn.disabled = true;
           } else {
-            alert(d.error || 'Error al completar el servicio.');
-            btn.textContent = '🏁 Servicio terminado'; btn.disabled = false;
+            err.textContent = d.error || 'Error al completar el servicio.';
+            err.style.display = 'block';
+            bConf.disabled = false; bConf.textContent = '✅ Confirmar y terminar';
           }
         })
         .catch(function() {
-          alert('Error de conexión.');
-          btn.textContent = '🏁 Servicio terminado'; btn.disabled = false;
+          err.textContent = 'Error de conexión.';
+          err.style.display = 'block';
+          bConf.disabled = false; bConf.textContent = '✅ Confirmar y terminar';
         });
     }
 
