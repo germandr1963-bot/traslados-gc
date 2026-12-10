@@ -182,6 +182,11 @@
               </div>
               <label class="switch-pref"><input type="checkbox" id="mis-datos-fac-empresa" onchange="cambioFacturaEmpresa()"><span class="switch-pref-bola"></span></label>
             </div>
+            <!-- (10/12/2026) Con los datos ya guardados, el recuadro se queda cerrado: solo se ve que está activado -->
+            <div id="mis-datos-fac-resumen" style="display:none;margin-top:8px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span style="font-size:12px;font-weight:600;color:var(--exito);"><%= t('por_fac_activado') %></span>
+              <button type="button" id="mis-datos-fac-ver" onclick="verDatosFacEmpresa()" style="background:none;border:none;padding:0;margin:0;line-height:1.5;font-size:12px;font-weight:600;color:var(--costa);cursor:pointer;font-family:inherit;"></button>
+            </div>
             <div id="mis-datos-fac-campos" style="display:none;margin-top:10px;">
               <div style="margin-bottom:10px;">
                 <label for="mis-datos-fac-razon-social" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;"><%= t('por_fac_razon_social') %></label>
@@ -812,7 +817,9 @@
           // (10/12/2026) Factura a nombre de una empresa o autónomo
           document.getElementById('mis-datos-fac-empresa').checked = !!d.factura_empresa;
           CAMPOS_FAC.forEach(function(c) { document.getElementById(idCampoFac(c)).value = (d.fac && d.fac[c]) || ''; });
-          cambioFacturaEmpresa();
+          facActivoGuardado = !!d.factura_empresa;
+          facAbierto = false;
+          pintarFacturaEmpresa();
           var idiomaGuardado = d.idioma || 'es';
           document.getElementById('mis-datos-idioma').value = idiomaGuardado;
           // Actualizar botón cabecera con el nombre del idioma seleccionado
@@ -856,9 +863,29 @@
     // (10/12/2026) Factura a nombre de una empresa o autónomo: el interruptor enseña u oculta los 6 campos
     var CAMPOS_FAC = ['fac_razon_social', 'fac_nif', 'fac_direccion', 'fac_cp_ciudad', 'fac_pais', 'fac_email'];
     function idCampoFac(c) { return 'mis-datos-' + c.replace(/_/g, '-'); }
+    // Guardado como activado: cerrado, con «✓ Activado» y el botón para ver o cambiar los datos.
+    // Recién encendido (aún sin guardar): abierto, para rellenar o revisar. Apagado: todo oculto (los datos se quedan guardados).
+    var facActivoGuardado = false;
+    var facAbierto = false;
     function cambioFacturaEmpresa() {
+      facAbierto = true;
+      pintarFacturaEmpresa();
+    }
+    function verDatosFacEmpresa() {
+      facAbierto = !facAbierto;
+      pintarFacturaEmpresa();
+    }
+    function pintarFacturaEmpresa() {
       var marcada = document.getElementById('mis-datos-fac-empresa').checked;
-      document.getElementById('mis-datos-fac-campos').style.display = marcada ? 'block' : 'none';
+      var abierto = marcada && (facAbierto || !facActivoGuardado);
+      document.getElementById('mis-datos-fac-campos').style.display = abierto ? 'block' : 'none';
+      document.getElementById('mis-datos-fac-resumen').style.display = (marcada && facActivoGuardado) ? 'flex' : 'none';
+      var btnVer = document.getElementById('mis-datos-fac-ver');
+      btnVer.textContent = abierto ? tx('por_fac_ocultar_datos') : tx('por_fac_ver_datos');
+      var flecha = document.createElement('span');
+      flecha.textContent = abierto ? ' ▲' : ' ▼';
+      flecha.style.cssText = 'font-size:10px;opacity:0.7;';
+      btnVer.appendChild(flecha);
     }
 
     function guardarMisDatos() {
@@ -898,6 +925,7 @@
         for (var i = 0; i < CAMPOS_FAC.length; i++) {
           if (!fac[CAMPOS_FAC[i]]) {
             var etiqueta = document.querySelector('label[for="' + idCampoFac(CAMPOS_FAC[i]) + '"]').textContent;
+            facAbierto = true; pintarFacturaEmpresa();
             msg.textContent = tx('por_fac_falta', { campo: etiqueta });
             msg.style.color = 'var(--peligro)';
             document.getElementById(idCampoFac(CAMPOS_FAC[i])).focus();
@@ -905,6 +933,7 @@
           }
         }
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fac.fac_email)) {
+          facAbierto = true; pintarFacturaEmpresa();
           msg.textContent = tx('por_fac_email_invalido');
           msg.style.color = 'var(--peligro)';
           document.getElementById(idCampoFac('fac_email')).focus();
@@ -923,6 +952,8 @@
         if (d.ok) {
           msg.textContent = tx('por_datos_guardados');
           msg.style.color = 'var(--exito)';
+          // (10/12/2026) Datos de empresa guardados: el recuadro se cierra y queda «✓ Activado»
+          facActivoGuardado = facEmpresa; facAbierto = false; pintarFacturaEmpresa();
           // Si ha cambiado el idioma, el portal se recarga al momento en el idioma nuevo
           if (d.idioma_cambiado) { setTimeout(function() { location.reload(); }, 800); return; }
           var selIdioma = document.getElementById('mis-datos-idioma');
