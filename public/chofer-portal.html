@@ -298,7 +298,12 @@
         var ib = ORDEN_BLOQUES_EXTRA_CHOFER.indexOf(b); if (ib === -1) ib = 99;
         return ia - ib;
       });
-      cuerpo.innerHTML = '<p style="font-size:12px;font-weight:700;color:#1C1815;margin:0 0 14px;">El precio de pago lo fija la administración; tú solo decides si lo ofreces.</p>' +
+      cuerpo.innerHTML =
+        // (13/12/2026) Nota de atención: si un extra falla, cambiarlo aquí enseguida para no recibir reservas que lo pidan
+        '<div style="background:#fff8e1;border:1px solid #f0c36d;color:#6b4e00;border-radius:8px;padding:10px 14px;font-size:13px;line-height:1.45;margin:0 0 16px;">' +
+          '⚠️ <strong>Importante:</strong> si en algún momento no puedes ofrecer alguno de tus extras (por ejemplo, se te ha roto la silla de bebé), cámbialo aquí enseguida a «No lo ofrezco» y pulsa «Guardar». Así no te llegarán reservas que lo pidan. Cuando vuelvas a tenerlo, actívalo de nuevo.' +
+        '</div>' +
+        '<p style="font-size:12px;font-weight:700;color:#1C1815;margin:0 0 14px;">El precio de pago lo fija la administración; tú solo decides si lo ofreces.</p>' +
         bloques.map(function (b) {
           var filas = porBloque[b].map(function (ex) {
             var estado = ex.estado || 'no_ofrece';
