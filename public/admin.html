@@ -230,7 +230,7 @@ table.tabla-precios input {
       <button class="item-menu" data-seccion="equipo">Equipo</button>
       <button class="item-menu" data-seccion="valoraciones">Valoraciones</button>
        <button class="item-menu" data-seccion="comunicaciones">Comunicaciones</button>
-      <button class="item-menu" data-seccion="contabilidad">&#128210; Contabilidad</button>
+      <button class="item-menu" data-seccion="contabilidad">&#128210; Contabilidad <span id="badge-com-mensual" title="Facturas mensuales de comisión por emitir" style="display:none;background:#c0392b;color:#fff;border-radius:10px;padding:1px 7px;font-size:0.72rem;margin-left:4px;">0</span></button>
     </div>
     <button id="boton-salir" style="margin-top:16px;opacity:0.5;width:100%;">Cerrar sesión</button>
   </div>
@@ -2238,6 +2238,17 @@ table.tabla-precios input {
 
       <!-- TAB COMISIONES -->
       <div id="contab-tab-comisiones">
+        <!-- (13/12/2026) Factura mensual de comisión: una por chofer y mes, con el botón «✅ Emitir» -->
+        <div class="tarjeta" style="margin-bottom:20px;">
+          <h2 style="font-size:1rem;margin:0 0 4px 0;">&#128197; Facturas mensuales de comisi&#243;n por emitir</h2>
+          <p style="font-size:12px;color:var(--texto-muted);margin:0 0 12px;">Choferes con factura mensual: una factura con todos sus viajes del mes. Se emiten del d&#237;a 1 al 15 del mes siguiente. Hasta que pulses &#171;&#9989; Emitir&#187; no hay n&#250;mero ni se env&#237;a nada.</p>
+          <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
+            <div><label class="etiqueta">Mes</label><input type="month" id="com-mensual-mes" class="campo" style="width:170px;"></div>
+            <button class="boton-costa" style="height:38px;font-size:0.85rem;" onclick="cargarComisionesMensuales(document.getElementById('com-mensual-mes').value)">Ver</button>
+          </div>
+          <div id="aviso-com-mensual" style="display:none;margin-bottom:10px;font-size:0.85rem;"></div>
+          <div id="lista-com-mensual"><p style="color:var(--texto-muted);font-size:13px;">Cargando...</p></div>
+        </div>
         <div class="tarjeta" style="margin-bottom:20px;">
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
             <div><label class="etiqueta">Desde</label><input type="date" id="com-desde" class="campo" style="width:150px;"></div>
@@ -2378,7 +2389,26 @@ table.tabla-precios input {
             <div style="grid-column:1/-1;">
               <label class="etiqueta">Comisi&#243;n por defecto por viaje (&#8364;)</label>
               <input type="number" id="fiscal-comision-defecto" class="campo" step="0.01" min="0" placeholder="Ej: 5.00" style="max-width:160px;">
-              <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Importe que cobras al conductor por cada viaje. Se precarga en todas las comisiones autom&#225;ticamente.</p>
+              <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Importe que cobras al conductor por cada viaje. Es la regla general: un chofer puede tener su propio acuerdo en su ficha (Choferes &#8594; Expediente &#8594; &#171;&#128182; Comisi&#243;n de este chofer&#187;).</p>
+            </div>
+            <!-- (13/12/2026) Regla general de la comisión: IGIC incluido o aparte, tipo de IGIC y factura mensual o por viaje -->
+            <div>
+              <label class="etiqueta">IGIC de este importe</label>
+              <select id="fiscal-comision-igic-modo" class="campo">
+                <option value="incluido">IGIC incluido en este importe</option>
+                <option value="aparte">IGIC aparte (se suma a este importe)</option>
+              </select>
+            </div>
+            <div>
+              <label class="etiqueta">IGIC de la comisi&#243;n</label>
+              <select id="fiscal-igic-comision" class="campo"></select>
+            </div>
+            <div style="grid-column:1/-1;">
+              <label class="etiqueta">Factura de comisi&#243;n</label>
+              <select id="fiscal-comision-factura-modo" class="campo" style="max-width:360px;">
+                <option value="mensual">Mensual (una al mes con todos sus viajes)</option>
+                <option value="por_viaje">Por viaje (una por cada viaje)</option>
+              </select>
             </div>
             <!-- (10/12/2026) Tipos de IGIC: lista editable. Sustituye a «Tipo IGIC general» y «Tipo IGIC especial». -->
             <div style="grid-column:1/-1;">
@@ -2445,6 +2475,7 @@ function mostrarAdmin() {
   cargarConductores();
   cargarAltaChoferesAdmin(); // (19/11/2026) imagen de «Alta choferes» y pre-registros
   cargarBadgePorEmitir(); // (10/12/2026) señal roja de «Facturas por emitir» en Facturación
+  cargarBadgeComMensual(); // (13/12/2026) señal roja de las facturas mensuales de comisión por emitir
   if (!window._intervaloPrerregistro) window._intervaloPrerregistro = setInterval(cargarPrerregistrosAdmin, 60000); // señal de pre-registros nuevos
   cargarPreciosGrid();
   // Badge de cotizaciones pendientes
@@ -2595,6 +2626,7 @@ document.querySelectorAll('.item-menu').forEach(function (boton) {
     if (boton.dataset.seccion === 'equipo') cargarEquipo();
     if (boton.dataset.seccion === 'valoraciones') cargarValoraciones();
     if (boton.dataset.seccion === 'comunicaciones') { cargarPlantillasCom(); iniciarEditorMarca(); }
+    if (boton.dataset.seccion === 'contabilidad') cargarComisionesMensuales();
   });
 });
 
@@ -3804,6 +3836,8 @@ function verFichaConductor(id) {
           '<input type="checkbox" id="f-permitir_edicion_ficha"' + (c.permitir_edicion_ficha ? ' checked' : '') + '> ' +
           'Permitir que el chofer edite su ficha' +
         '</label>' +
+        // (13/12/2026) «💶 Comisión de este chofer»: la regla general o un acuerdo personal
+        '<div id="f-comision" style="margin-top:16px;"></div>' +
         '<div id="aviso-ficha-conductor" style="display:none;margin-top:8px;font-size:0.85rem;"></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
           '<button class="boton-primario" onclick="guardarFichaConductor(' + c.id + ')">💾 Guardar cambios</button>' +
@@ -3813,6 +3847,7 @@ function verFichaConductor(id) {
           '<button class="boton-secundario" onclick="document.getElementById(\'ficha-conductor\').classList.add(\'oculto\')">Cerrar ficha</button>' +
         '</div>';
       ficha.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pintarComisionChofer(c.id);
     });
   }
   if (catalogoConductorCache) { pintar(); return; }
@@ -3820,6 +3855,46 @@ function verFichaConductor(id) {
     catalogoConductorCache = datos;
     pintar();
   });
+}
+
+// (13/12/2026) Bloque «💶 Comisión de este chofer» de la ficha
+function pintarComisionChofer(id) {
+  var caja = document.getElementById('f-comision');
+  if (!caja) return;
+  fetch('/admin/conductores/' + id + '/comision').then(function (r) { return r.json(); }).then(function (d) {
+    if (d.error) { caja.innerHTML = ''; return; }
+    var opcTipos = (d.tipos_igic || []).map(function (t) {
+      var usable = t.exento || t.porcentaje !== null;
+      return '<option value="' + t.id + '"' + (usable ? '' : ' disabled') + (t.id === d.igic_tipo_id ? ' selected' : '') + '>' + escapar(t.nombre + (t.exento ? ' (exento)' : t.porcentaje !== null ? ' (' + String(parseFloat(t.porcentaje)).replace('.', ',') + ' %)' : ' (sin %)')) + '</option>';
+    }).join('');
+    var imp = d.importe !== null ? d.importe : d.general.importe;
+    caja.innerHTML =
+      '<div style="background:#fdf8ec;border:1px solid #efe2bf;border-radius:10px;padding:14px 16px;">' +
+        '<div style="font-weight:700;margin-bottom:8px;">💶 Comisión de este chofer</div>' +
+        '<label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;margin-bottom:4px;"><input type="radio" name="f-com-tipo" value="general"' + (d.personal ? '' : ' checked') + ' onchange="cambioComisionChofer()"> Usar la general <span style="color:#8a8278;">(' + escapar(d.general.resumen) + ' — de ⚙ Configuración fiscal)</span></label>' +
+        '<label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;"><input type="radio" name="f-com-tipo" value="personal"' + (d.personal ? ' checked' : '') + ' onchange="cambioComisionChofer()"> Acuerdo personal</label>' +
+        '<div id="f-com-personal" style="display:' + (d.personal ? 'grid' : 'none') + ';grid-template-columns:max-content 1fr;gap:8px 12px;align-items:center;margin:12px 0 0 22px;">' +
+          '<label class="etiqueta" style="margin:0;">Comisión por viaje (€)</label><input class="campo" id="f-com-importe" type="text" inputmode="decimal" style="max-width:120px;" value="' + (imp !== null && imp !== undefined ? String(Number(imp).toFixed(2)).replace('.', ',') : '') + '">' +
+          '<label class="etiqueta" style="margin:0;">IGIC</label><select class="campo" id="f-com-igic-modo"><option value="aparte"' + (d.igic_modo === 'aparte' ? ' selected' : '') + '>IGIC aparte (se suma a este importe)</option><option value="incluido"' + (d.igic_modo === 'aparte' ? '' : ' selected') + '>IGIC incluido en este importe</option></select>' +
+          '<label class="etiqueta" style="margin:0;">IGIC de la comisión</label><select class="campo" id="f-com-igic-tipo">' + opcTipos + '</select>' +
+          '<label class="etiqueta" style="margin:0;">Factura de comisión</label><select class="campo" id="f-com-factura"><option value="mensual"' + (d.factura_modo === 'por_viaje' ? '' : ' selected') + '>Mensual (una al mes con todos sus viajes)</option><option value="por_viaje"' + (d.factura_modo === 'por_viaje' ? ' selected' : '') + '>Por viaje (una por cada viaje)</option></select>' +
+        '</div>' +
+      '</div>';
+  }).catch(function () { caja.innerHTML = ''; });
+}
+function cambioComisionChofer() {
+  var p = (document.querySelector('input[name="f-com-tipo"]:checked') || {}).value === 'personal';
+  var g = document.getElementById('f-com-personal');
+  if (g) g.style.display = p ? 'grid' : 'none';
+}
+function datosComisionChofer() {
+  var radio = document.querySelector('input[name="f-com-tipo"]:checked');
+  if (!radio) return null; // el bloque no se cargó: no se toca
+  if (radio.value !== 'personal') return { personal: false };
+  var imp = document.getElementById('f-com-importe').value.trim().replace(',', '.');
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(imp) || !(parseFloat(imp) > 0)) return { error: 'Comisión por viaje: escribe un importe (por ejemplo 4,00).', campo: document.getElementById('f-com-importe') };
+  return { personal: true, importe: imp, igic_modo: document.getElementById('f-com-igic-modo').value,
+    igic_tipo_id: parseInt(document.getElementById('f-com-igic-tipo').value, 10), factura_modo: document.getElementById('f-com-factura').value };
 }
 
 function cambioMarcaFicha() {
@@ -3916,6 +3991,15 @@ function guardarFichaConductor(id) {
     return;
   }
   datos.telefono = telFicha.telefono;
+  // (13/12/2026) La comisión del chofer se guarda con el mismo botón
+  var com = datosComisionChofer();
+  if (com && com.error) {
+    com.campo.classList.add('campo-obligatorio-vacio');
+    avFicha.style.display = 'block';
+    avFicha.innerHTML = '<div class="aviso-error">' + com.error + '</div>';
+    com.campo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
 
   if (!confirm('¿Seguro que quieres guardar estos cambios en la ficha de ' + datos.nombre + '?')) return;
 
@@ -3924,6 +4008,13 @@ function guardarFichaConductor(id) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(datos)
   }).then(function (r) { return r.json(); }).then(function (respuesta) {
+    if (respuesta.ok && com) {
+      return fetch('/admin/conductores/' + id + '/comision', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(com) })
+        .then(function (r2) { return r2.json(); })
+        .then(function (rc) { return rc.ok ? respuesta : { ok: false, error: 'La ficha se guardó, pero la comisión no: ' + (rc.error || 'error') }; });
+    }
+    return respuesta;
+  }).then(function (respuesta) {
     if (respuesta.ok) {
       alert('Ficha guardada. ✓');
       cargarConductores();
@@ -13500,14 +13591,21 @@ function cargarComisiones() {
         var comision = parseFloat(r.comision_importe || comisionDef || 0);
         var inputCom = '<input type="number" value="' + comision.toFixed(2) + '" step="0.01" min="0" ' +
           'style="width:75px;height:28px;border-radius:4px;border:1px solid var(--gris-borde);text-align:center;font-size:12px;" ' +
-          'id="com-imp-' + r.id + '" onchange="actualizarComisionImporte(' + r.id + ')">';
+          'id="com-imp-' + r.id + '" onchange="actualizarComisionImporte(' + r.id + ')"' + (r.factura_comision ? ' disabled title="Ya está en la factura de comisión ' + r.factura_comision + '"' : '') + '>';
         var acciones = '';
         if (r.estado !== 'cobrada') {
           acciones += '<button class="boton-primario" style="font-size:0.75rem;padding:4px 8px;display:block;margin-bottom:4px;" ' +
             'onclick="abrirModalCobrarComision(' + r.id + ')">&#10004; Cobrada</button>';
         }
-        acciones += '<button class="boton-costa" style="font-size:0.75rem;padding:4px 8px;display:block;" ' +
-          'onclick="generarFacturaConductor(' + r.id + ', \'' + (r.numero_reserva||'').replace(/'/g,'') + '\')">Factura al conductor</button>';
+        // (13/12/2026) Según el acuerdo del chofer: por viaje (botón) o mensual (va en su factura del mes)
+        if (r.factura_comision) {
+          acciones += '<span style="font-size:11px;color:#555;display:block;">&#129534; ' + r.factura_comision + (r.factura_comision_tipo === 'mensual' ? '<br>(mensual · ' + (r.factura_comision_mes || '') + ')' : '') + '</span>';
+        } else if (r.factura_modo === 'mensual') {
+          acciones += '<span style="font-size:11px;color:#8a6d1f;display:block;">&#128197; Va en su factura mensual</span>';
+        } else {
+          acciones += '<button class="boton-costa" style="font-size:0.75rem;padding:4px 8px;display:block;" ' +
+            'onclick="generarFacturaConductor(' + r.id + ', \'' + (r.numero_reserva||'').replace(/'/g,'') + '\')">Factura al conductor</button>';
+        }
         html += '<tr>' +
           '<td>' + fechaCorta(r.fecha_factura) + '</td>' +
           '<td style="font-size:12px;">' + (r.numero_factura||'-') + '</td>' +
@@ -13567,13 +13665,91 @@ function confirmarCobrarComision(id) {
   });
 }
 
+// (13/12/2026) «📅 Facturas mensuales de comisión por emitir»
+var _comMensual = null;
+function eurosCom(n) { return (Number(n) || 0).toFixed(2).replace('.', ',') + ' €'; }
+function pintarBadgeComMensual(n) {
+  var b = document.getElementById('badge-com-mensual');
+  if (!b) return;
+  b.textContent = n; b.style.display = n > 0 ? 'inline' : 'none';
+}
+function cargarBadgeComMensual() {
+  fetch('/admin/contabilidad/comisiones-mensuales/cuenta').then(function(r) { return r.json(); }).then(function(d) { pintarBadgeComMensual(d.n || 0); }).catch(function() {});
+}
+function cargarComisionesMensuales(mes) {
+  var lista = document.getElementById('lista-com-mensual');
+  if (!lista) return;
+  lista.innerHTML = '<p style="color:var(--texto-muted);font-size:13px;">Cargando...</p>';
+  fetch('/admin/contabilidad/comisiones-mensuales' + (mes ? '?mes=' + encodeURIComponent(mes) : ''))
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      _comMensual = d;
+      document.getElementById('com-mensual-mes').value = d.mes;
+      if (d.aviso) { lista.innerHTML = '<p style="color:var(--texto-muted);font-size:13px;">' + escapar(d.aviso) + '</p>'; return; }
+      if (!d.lista.length) {
+        lista.innerHTML = '<p style="color:var(--texto-muted);font-size:13px;">No hay facturas mensuales de comisión por emitir de ' + escapar(d.nombre_mes) + '.</p>';
+        if (!mes) pintarBadgeComMensual(0);
+        return;
+      }
+      if (!mes) pintarBadgeComMensual(d.lista.length);
+      lista.innerHTML = '<table class="tabla-admin"><thead><tr><th>Chofer</th><th>Acuerdo</th><th>Viajes</th><th>Base</th><th>IGIC</th><th>Total</th><th>Acciones</th></tr></thead><tbody>' +
+        d.lista.map(function(x, i) {
+          return '<tr>' +
+            '<td><strong>' + escapar(x.nombre) + '</strong><br><span style="font-size:11px;color:#888;">' + escapar(x.email || '') + '</span></td>' +
+            '<td style="font-size:12px;">' + escapar(x.resumen_acuerdo) + (x.acuerdo.origen === 'personal' ? '<br><span style="font-size:11px;color:#8a6d1f;">Acuerdo personal</span>' : '') + '</td>' +
+            '<td>' + x.viajes.length + '</td>' +
+            '<td style="font-family:monospace;">' + (x.error ? '—' : eurosCom(x.base)) + '</td>' +
+            '<td style="font-family:monospace;">' + (x.error ? '—' : eurosCom(x.cuota)) + '</td>' +
+            '<td style="font-family:monospace;font-weight:600;">' + (x.error ? '—' : eurosCom(x.total)) + '</td>' +
+            '<td style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;" onclick="verViajesComMensual(' + i + ')">&#128065;&#65039; Ver viajes</button>' +
+              (x.error ? '<span style="font-size:11px;color:var(--rojo-error);">' + escapar(x.error) + '</span>'
+                       : '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;" onclick="emitirComMensual(' + i + ', this)">&#9989; Emitir</button>') +
+            '</td>' +
+          '</tr>' +
+          '<tr id="com-mensual-viajes-' + i + '" style="display:none;"><td colspan="7" style="background:#faf8f4;">' +
+            '<table style="width:100%;font-size:12px;border-collapse:collapse;">' +
+              x.viajes.map(function(v) {
+                return '<tr><td style="padding:3px 8px;white-space:nowrap;">' + v.fecha.slice(8,10) + '/' + v.fecha.slice(5,7) + '/' + v.fecha.slice(0,4) + '</td>' +
+                  '<td style="padding:3px 8px;font-family:monospace;">' + escapar(v.numero_reserva) + '</td>' +
+                  '<td style="padding:3px 8px;">' + escapar((v.origen || '—') + ' → ' + (v.destino || '—')) + '</td>' +
+                  '<td style="padding:3px 8px;text-align:right;font-family:monospace;">' + eurosCom(v.importe) + '</td></tr>';
+              }).join('') +
+            '</table></td></tr>';
+        }).join('') + '</tbody></table>';
+    })
+    .catch(function() { lista.innerHTML = '<p style="color:var(--rojo-error);font-size:13px;">Error al cargar.</p>'; });
+}
+function verViajesComMensual(i) {
+  var f = document.getElementById('com-mensual-viajes-' + i);
+  if (f) f.style.display = f.style.display === 'none' ? '' : 'none';
+}
+function emitirComMensual(i, boton) {
+  var x = _comMensual && _comMensual.lista[i];
+  if (!x) return;
+  if (!confirm('¿Emitir la factura de comisión de ' + _comMensual.nombre_mes + ' a ' + x.nombre + '?\n\n' + x.viajes.length + ' viajes · Total ' + eurosCom(x.total) + '\n\nUna vez emitida ya no se puede cambiar.')) return;
+  boton.disabled = true;
+  var av = document.getElementById('aviso-com-mensual');
+  fetch('/admin/contabilidad/comisiones-mensuales/emitir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mes: _comMensual.mes, conductor_id: x.conductor_id }) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      av.style.display = 'block';
+      if (d.error) { av.style.color = 'var(--rojo-error)'; av.textContent = '❌ ' + d.error; boton.disabled = false; return; }
+      av.style.color = 'var(--verde-ok)';
+      av.textContent = '✅ Factura ' + d.numero_factura + ' emitida (' + d.viajes + ' viajes, ' + eurosCom(d.total) + ')' + (d.email ? ' y enviada a ' + d.email + '.' : '. ⚠️ El chofer no tiene email: envíala desde «Facturas a conductores».');
+      cargarComisionesMensuales(_comMensual.mes === document.getElementById('com-mensual-mes').value ? _comMensual.mes : null);
+      cargarBadgeComMensual();
+    })
+    .catch(function() { av.style.display = 'block'; av.style.color = 'var(--rojo-error)'; av.textContent = '❌ Error de conexión. Mira la lista antes de volver a pulsar.'; boton.disabled = false; });
+}
+
 function generarFacturaConductor(id, reserva) {
-  if (!confirm('Generar y enviar factura de comisi&#243;n al conductor para la reserva ' + reserva + '?')) return;
+  if (!confirm('¿Hacer y enviar la factura de comisión al chofer por la reserva ' + reserva + '?')) return;
   fetch('/admin/contabilidad/comisiones/' + id + '/factura-conductor', { method: 'POST' })
     .then(function(r){return r.json();})
     .then(function(d){
       if (d.ok) {
-        alert('Factura ' + d.numero_factura + ' generada y enviada. Importe: ' + parseFloat(d.importe).toFixed(2) + ' EUR');
+        alert(d.reenviada ? 'Este viaje ya tenía la factura ' + d.numero_factura + ': se ha vuelto a enviar.' : 'Factura ' + d.numero_factura + ' hecha y enviada. Total: ' + parseFloat(d.importe).toFixed(2).replace('.', ',') + ' €');
         cargarComisiones();
       } else {
         alert(d.error || 'Error al generar la factura.');
@@ -13789,6 +13965,9 @@ function cargarConfigFiscal() {
       _seriesFiscal = d.series || [];
       pintarTiposIgic();
       pintarSelectTraslado(d.igic_traslado_id ? 'id:' + d.igic_traslado_id : null);
+      pintarSelectComision(d.igic_comision_tipo_id ? 'id:' + d.igic_comision_tipo_id : null);
+      document.getElementById('fiscal-comision-igic-modo').value = d.comision_igic_modo === 'aparte' ? 'aparte' : 'incluido';
+      document.getElementById('fiscal-comision-factura-modo').value = d.comision_factura_modo === 'por_viaje' ? 'por_viaje' : 'mensual';
       pintarSeriesFiscal();
     })
     .catch(function() {});
@@ -13797,8 +13976,9 @@ function cargarConfigFiscal() {
 function pintarTiposIgic() {
   var cont = document.getElementById('fiscal-tipos-igic');
   var claveTraslado = document.getElementById('fiscal-igic-traslado').value;
+  var claveComision = document.getElementById('fiscal-igic-comision').value;
   cont.innerHTML = _tiposIgic.map(function(t, i) {
-    var enUso = t.en_uso || (t.key === claveTraslado ? 'es el IGIC del traslado' : null);
+    var enUso = t.en_uso || (t.key === claveTraslado ? 'es el IGIC del traslado' : null) || (t.key === claveComision ? 'es el IGIC de las comisiones' : null);
     return '<div class="fiscal-caja">' +
       '<div class="fiscal-fila-igic">' +
         '<div class="fi-nombre"><label class="etiqueta">Nombre</label>' +
@@ -13818,6 +13998,19 @@ function pintarTiposIgic() {
 
 function pintarSelectTraslado(claveElegida) {
   var sel = document.getElementById('fiscal-igic-traslado');
+  var actual = claveElegida || sel.value;
+  sel.innerHTML = _tiposIgic.map(function(t) {
+    var usable = t.exento || (t.porcentaje !== null && t.porcentaje !== '' && t.porcentaje !== undefined);
+    return '<option value="' + t.key + '"' + (usable ? '' : ' disabled') + (t.key === actual ? ' selected' : '') + '>' + escTxtIgic(textoTipoIgic(t)) + '</option>';
+  }).join('');
+  sel.onchange = function() { pintarTiposIgic(); };
+  pintarSelectComision();
+}
+
+// (13/12/2026) «IGIC de la comisión»: de la misma lista de tipos
+function pintarSelectComision(claveElegida) {
+  var sel = document.getElementById('fiscal-igic-comision');
+  if (!sel) return;
   var actual = claveElegida || sel.value;
   sel.innerHTML = _tiposIgic.map(function(t) {
     var usable = t.exento || (t.porcentaje !== null && t.porcentaje !== '' && t.porcentaje !== undefined);
@@ -13847,7 +14040,7 @@ function anadirTipoIgic() {
 
 function borrarTipoIgic(i) {
   var t = _tiposIgic[i];
-  if (!t || t.en_uso || t.key === document.getElementById('fiscal-igic-traslado').value) return;
+  if (!t || t.en_uso || t.key === document.getElementById('fiscal-igic-traslado').value || t.key === document.getElementById('fiscal-igic-comision').value) return;
   _tiposIgic.splice(i, 1);
   pintarTiposIgic();
   pintarSelectTraslado();
@@ -13888,6 +14081,9 @@ function guardarConfigFiscal() {
     noshow_igic:       document.getElementById('fiscal-noshow-igic').value,
     tipos_igic:        _tiposIgic.map(function(t) { return { key: t.key, id: t.id, nombre: t.nombre, porcentaje: t.porcentaje, exento: t.exento, frase_exento: t.frase_exento }; }),
     igic_traslado_key: document.getElementById('fiscal-igic-traslado').value,
+    igic_comision_key: document.getElementById('fiscal-igic-comision').value,
+    comision_igic_modo: document.getElementById('fiscal-comision-igic-modo').value,
+    comision_factura_modo: document.getElementById('fiscal-comision-factura-modo').value,
     igic_modelo:       (document.querySelector('input[name="fiscal-igic-modelo"]:checked') || {}).value || 'uno',
     series:            _seriesFiscal.map(function(s) { return { tipo: s.tipo, serie: s.serie, num_siguiente: s.num_siguiente }; }),
     emails_gestoria:   Array.from(document.querySelectorAll('#lista-emails-gestoria span')).map(function(s){return s.textContent.trim();}).join(',')
@@ -13952,12 +14148,15 @@ function cargarFacturasConductor() {
           '<td style="font-size:12px;"><strong>' + (r.numero_factura || '-') + '</strong></td>' +
           '<td>' + fechaCorta(r.fecha) + '</td>' +
           '<td>' + (r.nombre_conductor || '-') + '</td>' +
-          '<td style="padding-left:12px;">' + (r.reserva_pnr || '-') + '</td>' +
-          '<td style="font-size:12px;color:var(--texto-muted);white-space:normal;overflow-wrap:break-word;word-break:break-word;min-width:160px;">' + (r.origen || '-') + ' → ' + (r.destino || '-') + '</td>' +
+          // (13/12/2026) La mensual: su mes y cuántos viajes lleva
+          (r.tipo === 'mensual'
+            ? '<td style="padding-left:12px;">&#128197; Mensual</td><td style="font-size:12px;color:var(--texto-muted);">' + escapar(r.nombre_mes || '') + ' · ' + r.num_viajes + ' viajes</td>'
+            : '<td style="padding-left:12px;">' + (r.reserva_pnr || '-') + '</td>' +
+              '<td style="font-size:12px;color:var(--texto-muted);white-space:normal;overflow-wrap:break-word;word-break:break-word;min-width:160px;">' + (r.origen || '-') + ' → ' + (r.destino || '-') + '</td>') +
           '<td><strong>' + euros(r.importe) + '</strong></td>' +
           '<td>' + estado + '</td>' +
           '<td style="white-space:nowrap;">' +
-          '<a href="/admin/contabilidad/factura-comision-pdf/' + (r.numero_factura||'') + '" target="_blank" class="boton-secundario" style="font-size:0.75rem;padding:4px 10px;margin-top:0;text-decoration:none;">PDF</a>' +
+          '<a href="/admin/contabilidad/factura-comision-pdf/' + encodeURIComponent(r.numero_factura||'') + '" target="_blank" class="boton-secundario" style="font-size:0.75rem;padding:4px 10px;margin-top:0;text-decoration:none;">PDF</a>' +
           ' <button class="boton-costa" style="font-size:0.75rem;padding:4px 10px;margin-top:0;" onclick="reenviarFacturaConductor(' + r.id + ', this)">Reenviar</button>' +
           '</td>' +
           '</tr>';
