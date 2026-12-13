@@ -367,8 +367,8 @@
         filas += '<div style="display:flex;justify-content:space-between;font-size:13px;margin:3px 0;"><span>' + esc(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + '</span><span>' + (imp > 0 ? eu(imp) : 'Gratis') + '</span></div>';
       });
       return '<div style="margin:14px 0;padding:12px 14px;background:#f1f7f4;border:1px solid #cfe5d9;border-radius:8px;">' +
-          '<div style="font-size:14px;font-weight:700;color:#1C1815;margin-bottom:6px;">🏁 Lo que apuntaste al terminar</div>' + filas +
-          '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;border-top:1px solid #cfe5d9;margin-top:6px;padding-top:6px;"><span>Total cobrado al cliente</span><span>' + eu(total) + '</span></div>' +
+          '<div style="font-size:14px;font-weight:700;color:#1C1815;margin-bottom:6px;">🏁 Total cobrado al cliente</div>' + filas +
+          '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;border-top:1px solid #cfe5d9;margin-top:6px;padding-top:6px;"><span>Total</span><span>' + eu(total) + '</span></div>' +
         '</div>';
     }
 
@@ -508,7 +508,8 @@
                   }).join('') +
                 '</div>'
               : '') +
-            (extrasACobrar.length
+            // (13/12/2026) Viaje terminado: este recuadro ya no sale (lo cobrado está en «🏁 Total cobrado al cliente»)
+            (extrasACobrar.length && !r.cierre && r.estado !== 'completada'
               ? '<div style="margin:20px 0 10px 0;padding:14px;background:#fdf6ec;border:2px solid #D9A441;border-radius:8px;">' +
                   '<div style="font-size:15px;font-weight:700;color:#1C1815;">Total de extras a cobrar al cliente (aparte del viaje)</div>' +
                   extrasACobrar.map(function(e){
