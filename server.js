@@ -2158,6 +2158,7 @@ async function initSchema() {
     { clave: 'fac_base_imponible',   contexto: 'Línea del desglose de impuestos: base imponible de un tipo de IGIC (el programa añade detrás el tipo, ej: Base imponible IGIC General (7 %))', es: 'Base imponible' },
     { clave: 'fac_cuota_igic',       contexto: 'Línea del desglose de impuestos: cuota de un tipo de IGIC (el programa añade detrás el tipo, ej: Cuota IGIC General (7 %))', es: 'Cuota' },
     { clave: 'fac_exento_igic',      contexto: 'Línea del desglose de impuestos para lo que está exento', es: 'Exento de IGIC' },
+    { clave: 'fac_nota_igic',        contexto: 'Nota en letra pequeña bajo el desglose del IGIC, para que el cliente extranjero sepa qué es el IGIC (la sigla IGIC se deja igual en todos los idiomas)', es: 'IGIC: Impuesto General Indirecto Canario. Es el impuesto que se aplica en las Islas Canarias (España) en lugar del IVA.' },
     // (13/12/2026) Factura rectificativa («🔄 Rehacer factura»)
     { clave: 'fac_titulo_rectificativa', contexto: 'Título grande de la factura rectificativa en PDF, en MAYÚSCULAS', es: 'FACTURA RECTIFICATIVA' },
     { clave: 'fac_rectificada',      contexto: 'Factura rectificativa: etiqueta de la factura que se anula (ej: Factura rectificada: TGC/2026/00024, del 8 de diciembre de 2026)', es: 'Factura rectificada' },
@@ -20706,11 +20707,17 @@ async function generarFacturaPDF(reservaId, lang, facturaId) {
           filaImporte(tf('fac_exento_igic'), parseFloat(g.base));
           if (g.frase) { doc.fontSize(9).font(FUENTE).fillColor('#555555').text(g.frase, 50, y, { width: W }); y = doc.y + 4; }
         } else {
-          const tipoTxt = 'IGIC ' + g.nombre + ' (' + new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { maximumFractionDigits: 2 }).format(g.pct) + ' %)';
+          // (13/12/2026) El nombre del tipo («General», «Tipo cero»…) solo existe en español: en los demás idiomas, solo el %
+          const tipoTxt = 'IGIC ' + (_lang === 'es' && g.nombre ? g.nombre + ' ' : '') + '(' + new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { maximumFractionDigits: 2 }).format(g.pct) + ' %)';
           filaImporte(tf('fac_base_imponible') + ' ' + tipoTxt, parseFloat(g.base));
           filaImporte(tf('fac_cuota_igic') + ' ' + tipoTxt, parseFloat(g.cuota));
         }
       });
+      // (13/12/2026) Nota para el cliente extranjero: qué es el IGIC
+      if ((facNueva.desglose_igic || []).length) {
+        doc.fontSize(8.5).font(FUENTE).fillColor('#777777').text(tf('fac_nota_igic'), 50, y + 2, { width: W });
+        y = doc.y + 6;
+      }
     } else {
       doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(tf('fac_traslado') + ' (' + categoriaTexto + ')', 50, y, { continued: true, width: W });
       doc.font(FUENTE_NEGRITA).text('    ' + (parseFloat(r.precio_estimado) || 0).toFixed(2) + ' €'); y += 16;
