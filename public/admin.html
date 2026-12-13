@@ -1494,6 +1494,21 @@ table.tabla-precios input {
         </div>
       </div>
 
+      <!-- (13/12/2026) «🔄 Rehacer factura»: rectificativa que anula la factura + factura nueva con los datos de «Mis datos» -->
+      <div id="modal-rehacer-factura" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
+        <div style="background:#fff;border-radius:12px;padding:24px 26px;max-width:470px;width:90%;max-height:92vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,0.2);font-size:13px;">
+          <h3 style="margin:0 0 2px;font-size:1rem;">🔄 Rehacer factura</h3>
+          <p id="rehacer-subtitulo" style="font-size:11px;color:#888;margin:0 0 14px;"></p>
+          <input type="hidden" id="rehacer-factura-id">
+          <div id="rehacer-cuerpo"></div>
+          <div id="rehacer-botones" style="display:flex;gap:8px;margin-top:16px;">
+            <button id="rehacer-boton" class="boton-primario" style="font-size:0.82rem;" onclick="confirmarRehacerFactura()">🔄 Rehacer factura</button>
+            <button class="boton-costa" style="font-size:0.82rem;" onclick="cerrarRehacerFactura()">Cancelar</button>
+          </div>
+          <div id="aviso-rehacer-factura" style="display:none;margin-top:10px;font-size:0.82rem;"></div>
+        </div>
+      </div>
+
       <div id="modal-enviar-factura" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
         <div style="background:#fff;border-radius:12px;padding:28px;max-width:440px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,0.2);">
           <h3 style="margin:0 0 16px;font-size:1rem;">📧 Enviar factura al cliente</h3>
@@ -10436,20 +10451,93 @@ function cargarFacturas() {
         '</tr></thead><tbody>' +
         d.facturas.map(function(f) {
           var fecha = new Date(f.generada_en).toLocaleDateString('es-ES', {day:'numeric', month:'short', year:'numeric'});
-          return '<tr>' +
-            '<td style="font-family:monospace;font-weight:600;">' + f.numero_factura + '<br><span style="font-family:inherit;font-size:11px;color:var(--verde-ok);font-weight:600;">✅ Emitida</span></td>' +
+          // (13/12/2026) Estado de cada factura tras «🔄 Rehacer factura»: anulada (en gris), rectificativa o nueva
+          var anulada = !!f.anulada_por_numero;
+          var rect = f.tipo === 'rectificativa';
+          var nota = '<span style="font-family:inherit;font-size:11px;color:var(--verde-ok);font-weight:600;">✅ Emitida</span>';
+          if (anulada) nota = '<span style="font-size:11px;color:#999;font-weight:400;">Anulada por ' + escFac(f.anulada_por_numero) + '</span>';
+          else if (rect) nota = '<span style="font-size:11px;color:#777;font-weight:400;">Rectifica la factura ' + escFac(f.rectifica_numero || '') + '</span>';
+          else if (f.sustituye_numero) nota = '<span style="font-size:11px;color:#777;font-weight:400;">Sustituye a ' + escFac(f.sustituye_numero) + '</span>';
+          var importe = parseFloat(f.importe_total);
+          var importeTxt = (importe < 0 ? '−' : '') + Math.abs(importe).toFixed(2).replace('.', ',') + ' €';
+          var apagado = anulada ? 'opacity:0.5;' : '';
+          var puedeRehacer = !anulada && !rect && f.con_copia;
+          return '<tr' + (anulada ? ' style="color:#9a9a9a;"' : '') + '>' +
+            '<td style="font-family:monospace;font-weight:600;' + (anulada ? 'font-weight:400;' : '') + '">' + escFac(f.numero_factura) + '<br>' + nota + '</td>' +
             '<td style="font-family:monospace;">' + f.numero_reserva + '</td>' +
             '<td>' + escFac(f.destinatario && f.destinatario.tipo === 'empresa' ? f.destinatario.razon_social : f.nombre_cliente) + '<br><span style="font-size:11px;color:#888;">' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(' · ')) + '</span></td>' +
             '<td style="font-size:13px;">' + fecha + '</td>' +
-            '<td style="font-family:monospace;font-weight:600;">' + parseFloat(f.importe_total).toFixed(2).replace('.', ',') + ' €</td>' +
+            '<td style="font-family:monospace;font-weight:600;white-space:nowrap;">' + importeTxt + '</td>' +
             '<td style="display:flex;gap:6px;flex-wrap:wrap;">' +
-              '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;" onclick="descargarFacturaAdmin(' + f.reserva_id + ', \'' + f.numero_reserva + '\')">📄 Descargar</button>' +
-              '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;" onclick="abrirModalFactura(' + f.id + ', \'' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(', ')) + '\')">📧 Enviar</button>' +
+              '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;' + apagado + '" onclick="descargarFacturaAdmin(' + f.reserva_id + ', \'' + f.numero_reserva + '\', ' + f.id + ', \'' + escFac(f.numero_factura) + '\')">📄 Descargar</button>' +
+              '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;' + apagado + '" onclick="abrirModalFactura(' + f.id + ', \'' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(', ')) + '\')">📧 Enviar</button>' +
+              (puedeRehacer ? '<button class="boton-secundario" style="font-size:0.78rem;padding:4px 10px;background:#6c757d;" onclick="abrirRehacerFactura(' + f.id + ')">🔄 Rehacer factura</button>' : '') +
             '</td>' +
           '</tr>';
         }).join('') +
         '</tbody></table>';
     });
+}
+
+// (13/12/2026) «🔄 Rehacer factura»: enseña los datos de «Mis datos» de hoy y lo que hará el programa
+function abrirRehacerFactura(facturaId) {
+  var cuerpo = document.getElementById('rehacer-cuerpo');
+  var av = document.getElementById('aviso-rehacer-factura');
+  document.getElementById('rehacer-factura-id').value = facturaId;
+  document.getElementById('rehacer-subtitulo').textContent = '';
+  document.getElementById('rehacer-botones').style.display = 'flex';
+  document.getElementById('rehacer-boton').disabled = false;
+  av.style.display = 'none';
+  cuerpo.innerHTML = '<p style="color:#888;">Cargando…</p>';
+  document.getElementById('modal-rehacer-factura').style.display = 'flex';
+  fetch('/admin/facturas/' + facturaId + '/rehacer')
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.error) { cuerpo.innerHTML = '<p style="color:var(--rojo, #c0392b);">' + escFac(d.error) + '</p>'; document.getElementById('rehacer-boton').disabled = true; return; }
+      var f = d.factura, de = d.destinatario || {};
+      document.getElementById('rehacer-subtitulo').textContent = f.numero_factura + ' · Reserva ' + f.numero_reserva + ' · ' + f.importe_total.toFixed(2) + ' €';
+      var datos;
+      if (de.tipo === 'empresa') {
+        datos = '<strong>' + escFac(de.razon_social) + '</strong><br>NIF: ' + escFac(de.nif) + '<br>' + escFac(de.direccion) + '<br>' +
+          escFac([de.cp_ciudad, de.pais].filter(Boolean).join(' · ')) + '<br>' + escFac(de.email || '');
+      } else {
+        datos = '<strong>' + escFac(de.nombre) + '</strong><br>' + escFac(de.email || '') + (de.telefono ? '<br>' + escFac(de.telefono) : '');
+      }
+      cuerpo.innerHTML =
+        '<p style="margin:0 0 6px;">Se rehace con los datos de facturación que el cliente tiene ahora en «Mis datos»:</p>' +
+        '<div style="background:#f6f4ef;border:1px solid #e2ddd2;border-radius:8px;padding:10px 12px;line-height:1.7;margin-bottom:12px;">' + datos + '</div>' +
+        '<p style="margin:0 0 4px;">El programa hará:</p>' +
+        '<ul style="margin:0 0 12px;padding-left:20px;line-height:1.6;">' +
+          '<li>la factura rectificativa <strong>' + escFac(d.numero_rectificativa || '') + '</strong>, que anula la ' + escFac(f.numero_factura) + ' por datos del cliente incorrectos;</li>' +
+          '<li>la factura nueva <strong>' + escFac(d.numero_nueva || '') + '</strong> con los datos de arriba.</li>' +
+        '</ul>' +
+        '<p style="margin:0;">Se envían al cliente a: ' + escFac((d.emails || []).join(' y ')) + '</p>';
+    })
+    .catch(function() { cuerpo.innerHTML = '<p style="color:#c0392b;">No se pudo cargar. Inténtalo de nuevo.</p>'; });
+}
+
+function cerrarRehacerFactura() {
+  document.getElementById('modal-rehacer-factura').style.display = 'none';
+}
+
+function confirmarRehacerFactura() {
+  var id = document.getElementById('rehacer-factura-id').value;
+  var av = document.getElementById('aviso-rehacer-factura');
+  var boton = document.getElementById('rehacer-boton');
+  boton.disabled = true;
+  av.style.display = 'block'; av.style.color = '#888'; av.textContent = 'Rehaciendo y enviando…';
+  fetch('/admin/facturas/' + id + '/rehacer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.error) { av.style.color = '#c0392b'; av.textContent = '❌ ' + d.error; boton.disabled = false; return; }
+      document.getElementById('rehacer-botones').style.display = 'none';
+      av.style.color = 'var(--verde-ok)';
+      av.innerHTML = '✅ Hechas la rectificativa <strong>' + escFac(d.numero_rectificativa) + '</strong> y la factura nueva <strong>' + escFac(d.numero_nueva) + '</strong>.' +
+        (d.enviada ? ' Enviadas a ' + escFac(d.emails.join(' y ')) + '.' : '<br><span style="color:#b9770e;">⚠️ No se pudieron enviar (' + escFac(d.error_envio || 'error') + '): envíalas desde «📧 Enviar».</span>') +
+        '<br><button class="boton-costa" style="font-size:0.82rem;margin-top:10px;" onclick="cerrarRehacerFactura()">Cerrar</button>';
+      cargarFacturas();
+    })
+    .catch(function() { av.style.color = '#c0392b'; av.textContent = '❌ Error de conexión. Mira la lista antes de volver a pulsar.'; boton.disabled = false; });
 }
 
 function abrirModalFactura(facturaId, emailCliente) {
@@ -10484,13 +10572,14 @@ function confirmarEnvioFactura() {
   });
 }
 
-function descargarFacturaAdmin(reservaId, pnr) {
-  fetch('/admin/reservas/' + reservaId + '/factura')
+function descargarFacturaAdmin(reservaId, pnr, facturaId, numero) {
+  // (13/12/2026) Con facturaId: esa factura concreta (original, rectificativa o nueva)
+  fetch(facturaId ? '/admin/facturas/' + facturaId + '/pdf' : '/admin/reservas/' + reservaId + '/factura')
     .then(function(r) { if (!r.ok) throw new Error(); return r.blob(); })
     .then(function(blob) {
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
-      a.href = url; a.download = 'factura-' + pnr + '.pdf'; a.click();
+      a.href = url; a.download = 'factura-' + (numero ? String(numero).replace(/\//g, '-') : pnr) + '.pdf'; a.click();
       URL.revokeObjectURL(url);
     })
     .catch(function() { alert('Error al generar la factura.'); });
