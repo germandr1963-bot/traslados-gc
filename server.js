@@ -2010,6 +2010,11 @@ async function initSchema() {
     { clave: 'por_deposito_retenido_fuera_plazo', contexto: 'Estado del depósito retenido porque el cliente canceló fuera de plazo. {importe} = cantidad con € (no traducir la marca entre llaves)', es: '🔒 Depósito retenido de {importe}. Cancelación fuera de plazo.' }, // (04/11/2026)
     { clave: 'por_deposito_retenido_noshow', contexto: 'Estado del depósito retenido porque el cliente no se presentó (no-show). {importe} = cantidad con € (no traducir la marca entre llaves)', es: '🔒 Depósito retenido de {importe}. No se presentó.' }, // (04/11/2026)
     { clave: 'por_descargar_factura', contexto: 'Botón para descargar la factura', es: '📄 Descargar factura' },
+    // (13/12/2026) Estados de la factura en «Mis reservas»
+    { clave: 'por_factura_preparacion', contexto: 'Recuadro amarillo: el viaje ha terminado y la factura aún no está hecha', es: '🧾 Factura en preparación' },
+    { clave: 'por_factura_preparacion_nota', contexto: 'Debajo de «Factura en preparación»: cuándo la recibirá', es: 'La recibirás por email en unos 3 días hábiles.' },
+    { clave: 'por_descargar_factura_num', contexto: 'Botón para descargar la factura nueva cuando se rehízo. {numero} = número de la factura (no traducir la marca entre llaves)', es: '📄 Descargar factura {numero}' },
+    { clave: 'por_descargar_rectificativa', contexto: 'Botón para descargar la factura rectificativa (la que anula la anterior). {numero} = su número (no traducir la marca entre llaves)', es: '📄 Descargar factura rectificativa {numero}' },
     { clave: 'por_gestionar', contexto: 'Título del bloque para modificar o cancelar', es: 'Gestionar reserva' },
     { clave: 'por_modificar', contexto: 'Botón para modificar la reserva', es: 'Modificar reserva' },
     { clave: 'por_modificar_nota', contexto: 'Nota bajo el botón Modificar reserva', es: 'Cambia fecha, extras, categoría…' },
@@ -16584,7 +16589,14 @@ app.get('/api/cliente/factura/:id', asyncHandler(async (req, res) => {
   // Solo si la factura ya existe (no se crea desde el portal)
   const facturaQ = await pool.query('SELECT id FROM facturas WHERE reserva_id = $1 LIMIT 1', [req.params.id]);
   if (!facturaQ.rows.length) return res.status(404).send('Factura no disponible.');
-  const resultado = await generarFacturaPDF(req.params.id, 'cliente');
+  // (13/12/2026) ?f=<factura>: una factura concreta de ESTA reserva (la rectificativa); sin ella, la vigente
+  let _facId = null;
+  if (req.query.f) {
+    const _fq = await pool.query('SELECT id FROM facturas WHERE id = $1 AND reserva_id = $2', [parseInt(req.query.f, 10) || 0, req.params.id]);
+    if (!_fq.rows.length) return res.status(404).send('Factura no disponible.');
+    _facId = _fq.rows[0].id;
+  }
+  const resultado = await generarFacturaPDF(req.params.id, 'cliente', _facId);
   if (!resultado) return res.status(404).send('Factura no disponible.');
   const nombreArchivo = palabraArchivoFactura(reservaQ.rows[0].lang_cliente || 'es') + '-' + (archivoNum(resultado.numeroFactura) || resultado.numero_reserva || req.params.id) + '.pdf';
   // Nombre con letras de cualquier idioma: forma estándar filename*=UTF-8''…
@@ -18824,6 +18836,15 @@ app.get('/api/cliente/mi-reserva', asyncHandler(async (req, res) => {
     // Historial solo cuando ya ha pasado la hora del viaje (no desde las 00:00 del mismo día)
     const esHistorial = ahora >= calcularFechaCancelacion(new Date(r.fecha), r.hora, 0);
     const facturaQ = await pool.query('SELECT id FROM facturas WHERE reserva_id = $1 LIMIT 1', [r.id]);
+    // (13/12/2026) Estado de la factura: en preparación (viaje terminado, sin emitir), emitida o rehecha (nueva + rectificativas)
+    const _fv = await pool.query(`SELECT id, numero_factura FROM facturas WHERE reserva_id = $1 AND COALESCE(tipo, 'factura') = 'factura' AND anulada_por_id IS NULL ORDER BY generada_en DESC, id DESC LIMIT 1`, [r.id]);
+    const _fr = await pool.query(`SELECT id, numero_factura FROM facturas WHERE reserva_id = $1 AND tipo = 'rectificativa' ORDER BY generada_en, id`, [r.id]);
+    const _cs = await pool.query('SELECT 1 FROM cierres_servicio WHERE reserva_id = $1', [r.id]);
+    const facturaPortal = {
+      en_preparacion: r.estado === 'completada' && !facturaQ.rows.length && _cs.rows.length > 0,
+      vigente: _fv.rows[0] ? { id: _fv.rows[0].id, numero: _fv.rows[0].numero_factura } : null,
+      rectificativas: _fr.rows.map(function (x) { return { id: x.id, numero: x.numero_factura }; })
+    };
     // (16/11/2026) Asistencia especial en el idioma del portal; se puede retirar mientras la reserva esté viva y el viaje no haya pasado
     let asistencia = null;
     try {
@@ -18860,6 +18881,7 @@ app.get('/api/cliente/mi-reserva', asyncHandler(async (req, res) => {
       fecha_cliente: r.fecha ? new Date(r.fecha).toLocaleDateString(localeR, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : null,
       locale_cliente: localeR,
       tiene_factura: facturaQ.rows.length > 0,
+      factura: facturaPortal,
       nota_cancelacion: notaCancelacion(r, langPortal, false),
       noshow: {
         importe: parseFloat(cfgNoshow.importe_deposito).toFixed(2),
