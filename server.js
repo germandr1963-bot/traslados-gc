@@ -2146,6 +2146,14 @@ async function initSchema() {
     { clave: 'fac_extra',            contexto: 'Palabra delante de cada extra en la factura (ej: Extra: Silla de bebé)', es: 'Extra' },
     { clave: 'fac_total',            contexto: 'Etiqueta del importe total de la factura, en MAYÚSCULAS', es: 'TOTAL' },
     { clave: 'fac_gracias',          contexto: 'Frase final de la factura', es: 'Gracias por viajar con nosotros.' },
+    // (10/12/2026) Factura emitida desde «🧾 Facturas por emitir»: datos de empresa e IGIC desglosado
+    { clave: 'fac_razon_social',     contexto: 'Factura a nombre de una empresa: etiqueta del nombre o razón social', es: 'Nombre o razón social' },
+    { clave: 'fac_nif',              contexto: 'Factura a nombre de una empresa: etiqueta del número fiscal', es: 'NIF' },
+    { clave: 'fac_direccion_fiscal', contexto: 'Factura a nombre de una empresa: etiqueta de la dirección fiscal', es: 'Dirección fiscal' },
+    { clave: 'fac_taximetro',        contexto: 'Detrás del concepto del traslado en la factura (ej: Traslado (Confort) — taxímetro)', es: 'taxímetro' },
+    { clave: 'fac_base_imponible',   contexto: 'Línea del desglose de impuestos: base imponible de un tipo de IGIC (el programa añade detrás el tipo, ej: Base imponible IGIC General (7 %))', es: 'Base imponible' },
+    { clave: 'fac_cuota_igic',       contexto: 'Línea del desglose de impuestos: cuota de un tipo de IGIC (el programa añade detrás el tipo, ej: Cuota IGIC General (7 %))', es: 'Cuota' },
+    { clave: 'fac_exento_igic',      contexto: 'Línea del desglose de impuestos para lo que está exento', es: 'Exento de IGIC' },
     { clave: 'fac_nombre_archivo',   contexto: 'Palabra con la que empieza el nombre del archivo PDF de la factura (ej: Factura-TGC-2026-0015.pdf). Se usa exactamente como se escribe, con sus mayúsculas, acentos y letras propias del idioma.', es: 'Factura' },
   ];
   for (const tx of TEXTOS_FACTURA_PDF) {
@@ -12690,12 +12698,21 @@ app.get('/chofer/mis-reservas', requireChofer, asyncHandler(async (req, res) => 
       });
     } catch (e) { console.warn('Asistencia especial (portal del chofer):', e.message); }
   }
+  // (10/12/2026) Lo que apuntó el propio chofer al terminar (tal cual lo puso él)
+  const cierrePorReserva = {};
+  if (ids.length) {
+    const cq = await pool.query(
+      'SELECT reserva_id, COALESCE(taximetro_chofer, importe_taximetro) AS taximetro, COALESCE(extras_chofer, extras) AS extras FROM cierres_servicio WHERE reserva_id = ANY($1) AND conductor_id = $2',
+      [ids, req.session.choferId]);
+    cq.rows.forEach(c => { cierrePorReserva[c.reserva_id] = { taximetro: parseFloat(c.taximetro), extras: c.extras || [] }; });
+  }
   res.json({
     nombre: req.session.choferNombre,
     reservas: result.rows.map(r => Object.assign({}, r, {
       preferencias: prefsPorReserva[r.id] || [],
       extras: extrasPorReserva[r.id] || [],
-      asistencia: asistenciaPorReserva[r.id] || []
+      asistencia: asistenciaPorReserva[r.id] || [],
+      cierre: cierrePorReserva[r.id] || null
     }))
   });
 }));
@@ -12808,9 +12825,9 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
   const totalExtras = usados.reduce(function (t, x) { return t + x.precio_unidad * x.cantidad; }, 0);
   const totalCobrado = Math.round((importeTaximetro + totalExtras) * 100) / 100;
   await pool.query(
-    `INSERT INTO cierres_servicio (reserva_id, conductor_id, importe_taximetro, extras, total_cobrado)
-     VALUES ($1, $2, $3, $4::jsonb, $5)
-     ON CONFLICT (reserva_id) DO UPDATE SET conductor_id = $2, importe_taximetro = $3, extras = $4::jsonb, total_cobrado = $5, creado_en = NOW()`,
+    `INSERT INTO cierres_servicio (reserva_id, conductor_id, importe_taximetro, extras, total_cobrado, taximetro_chofer, extras_chofer)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $3, $4::jsonb)
+     ON CONFLICT (reserva_id) DO UPDATE SET conductor_id = $2, importe_taximetro = $3, extras = $4::jsonb, total_cobrado = $5, taximetro_chofer = $3, extras_chofer = $4::jsonb, creado_en = NOW()`,
     [r.id, req.session.choferId, importeTaximetro, JSON.stringify(usados), totalCobrado]);
 
   // Generar token único de valoración
@@ -12898,12 +12915,8 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
      <p style="color:#888;font-size:13px;">Si no fuiste tú quien realizó este traslado, puedes ignorar este mensaje.</p>`
   );
 
-  // Generar factura PDF
-  let facturaPDF = null;
-  try {
-    facturaPDF = await generarFacturaPDF(r.id, 'cliente');
-  } catch(e) { console.warn('Error generando factura PDF en cierre:', e.message); }
-
+  // (10/12/2026) La factura ya no se hace al terminar el viaje: queda en Admin → Facturación →
+  // «🧾 Facturas por emitir», con lo que apuntó el chofer. El email de valoración va sin factura.
   // Email valoración al cliente
   try {
     await enviarEmail({
@@ -12912,32 +12925,6 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
       html
     });
   } catch(e) { console.warn('Error enviando email valoración:', e.message); }
-
-  // Email factura al cliente
-  if (facturaPDF) {
-    try {
-      const numFacEmail = facturaPDF.numeroFactura || r.numero_reserva;
-      const _pfacemail = await obtenerPlantilla('cliente_factura', {
-        nombre_cliente: r.nombre_cliente,
-        numero_reserva: r.numero_reserva,
-        numero_factura: numFacEmail,
-        origen: r.origen || '—',
-        destino: r.destino || '—',
-        fecha: fechaCliente(r.fecha, _langVal),
-        hora: r.hora ? r.hora.slice(0,5) : '—'
-      }, _langVal);
-      await enviarEmailConAdjunto({
-        to: r.email_cliente,
-        subject: (_pfacemail && _pfacemail.asunto) || (`📄 Factura ${numFacEmail} — Reserva ${r.numero_reserva}`),
-        html: plantillaEmail((_pfacemail && _pfacemail.email) || `<p>Hola <strong>${r.nombre_cliente}</strong>,</p><p>Adjuntamos la factura <strong>${numFacEmail}</strong> correspondiente a tu reserva <strong>${r.numero_reserva}</strong>.</p><p>Gracias por viajar con Traslados GC.</p>`),
-        adjunto: {
-          filename: `${palabraArchivoFactura(_langVal)}-${numFacEmail}.pdf`,
-          content: facturaPDF.buffer,
-          contentType: 'application/pdf'
-        }
-      });
-    } catch(e) { console.warn('Error enviando email factura:', e.message); }
-  }
 
   // WhatsApp al cliente: mensaje de agradecimiento + valoración
   if (r.telefono_cliente) {
@@ -12961,32 +12948,9 @@ app.post('/chofer/reservas/:id/completar', requireChofer, asyncHandler(async (re
       }
     } catch(e) { console.warn('Error encolando WhatsApp valoración:', e.message); }
 
-    // Enviar factura PDF por WhatsApp como documento separado
-    if (facturaPDF) {
-      try {
-        const firmaCierre = firmarFactura(r.id);
-        const numFac = facturaPDF.numeroFactura || r.numero_reserva;
-        const urlFacturaDoc = `${BASE_URL}/factura-descarga/${r.id}/${firmaCierre}/${encodeURIComponent(palabraArchivoFactura(_langVal) + '-' + archivoNum(numFac) + '.pdf')}`;
-        const _pfacwa = await obtenerPlantilla('cliente_factura', {
-          nombre_cliente: r.nombre_cliente,
-          numero_reserva: r.numero_reserva,
-          numero_factura: numFac,
-          origen: r.origen || '—',
-          destino: r.destino || '—',
-          fecha: fechaCliente(r.fecha, _langVal),
-          hora: r.hora ? r.hora.slice(0,5) : '—'
-        }, _langVal);
-        const textoFacturaWa = (_pfacwa && _pfacwa.whatsapp) || `📄 Adjuntamos la factura de tu traslado *${r.numero_reserva}*.`;
-        await pool.query(
-          `INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento)
-           VALUES ($1, $2, $3, $4)`,
-          [r.telefono_cliente, textoFacturaWa, urlFacturaDoc, `${palabraArchivoFactura(_langVal)}-${archivoNum(numFac)}.pdf`]
-        );
-      } catch(e) { console.warn('Error encolando WhatsApp factura:', e.message); }
-    }
   }
 
-  // Aviso "Depósito liberado" al cliente (en su idioma, email + WhatsApp, sin factura: ya la recibe arriba).
+  // Aviso "Depósito liberado" al cliente (en su idioma, email + WhatsApp, sin factura: la factura se envía al emitirla).
   // Se envía sin esperar a Stripe.
   if (debeDevolver) {
     try {
@@ -14182,6 +14146,12 @@ app.get('/admin/reservas/:id', requireAdmin, asyncHandler(async (req, res) => {
   reserva.extras = extras.rows;
   const totalExtras = extras.rows.reduce(function(s, e) { return s + parseFloat(e.precio_en_reserva); }, 0);
   reserva.total_estimado = (parseFloat(reserva.precio_estimado) || 0) + totalExtras;
+  // (10/12/2026) Lo que apuntó el chofer al terminar (revisado por el equipo si se cambió) y su factura
+  const cierreQ = await pool.query('SELECT importe_taximetro, extras, conceptos, total_cobrado FROM cierres_servicio WHERE reserva_id = $1', [req.params.id]);
+  reserva.cierre = cierreQ.rows[0] || null;
+  const facQ = await pool.query('SELECT numero_factura, generada_en FROM facturas WHERE reserva_id = $1 ORDER BY generada_en ASC LIMIT 1', [req.params.id]);
+  reserva.factura_numero = facQ.rows.length ? facQ.rows[0].numero_factura : null;
+  reserva.factura_fecha = facQ.rows.length ? facQ.rows[0].generada_en : null;
   // Idioma del portal del cliente (en el que se le escribe desde el Admin)
   try { reserva.idioma_portal = await idiomaPortalPorEmail(reserva.email_cliente); } catch (e) { reserva.idioma_portal = null; }
   reserva.nota_cancelacion = notaCancelacion(reserva, 'es', true); // (04/11/2026)
@@ -20491,9 +20461,13 @@ async function generarFacturaPDF(reservaId, lang) {
   const cfgQ = await pool.query('SELECT * FROM configuracion_facturacion WHERE id = 1');
   const cfg = cfgQ.rows[0] || {};
 
+  // (10/12/2026) La factura ya NO se crea aquí: solo se dibuja una factura ya emitida
+  // (Admin → Facturación → «🧾 Facturas por emitir» → «✅ Emitir factura»). Sin factura emitida, no hay PDF.
   const facturaExistente = await pool.query(
-    'SELECT id, numero_factura, generada_en FROM facturas WHERE reserva_id = $1 ORDER BY generada_en ASC LIMIT 1', [reservaId]
+    'SELECT id, numero_factura, generada_en, importe_total, destinatario, lineas, desglose_igic FROM facturas WHERE reserva_id = $1 ORDER BY generada_en ASC LIMIT 1', [reservaId]
   );
+  if (!facturaExistente.rows.length) return null;
+  const facNueva = facturaExistente.rows[0].lineas ? facturaExistente.rows[0] : null;
 
   // Conceptos extra añadidos manualmente desde el admin
   let conceptosExtra = [];
@@ -20507,27 +20481,18 @@ async function generarFacturaPDF(reservaId, lang) {
 
   const totalExtras = extras.reduce((s, e) => s + parseFloat(e.precio_en_reserva), 0);
   const totalConceptosExtra = conceptosExtra.reduce((s, c) => s + parseFloat(c.importe), 0);
-  const totalFactura = (parseFloat(r.precio_estimado) || 0) + totalExtras + totalConceptosExtra;
-
-  let numeroFactura;
-  let fechaEmision = null; // (16/10/2026) día en que se creó la factura: no cambia en copias ni reenvíos
-  if (facturaExistente.rows.length) {
-    numeroFactura = facturaExistente.rows[0].numero_factura;
-    fechaEmision = facturaExistente.rows[0].generada_en;
-  } else {
-    numeroFactura = await siguienteNumeroSerie('cliente'); // (10/12/2026) serie de facturas al cliente (antes, número fijo en el código)
-    const _nuevaFac = await pool.query(
-      'INSERT INTO facturas (reserva_id, numero_factura, importe_total) VALUES ($1, $2, $3) RETURNING generada_en',
-      [reservaId, numeroFactura, totalFactura]
-    );
-    fechaEmision = _nuevaFac.rows[0].generada_en;
-  }
+  // Factura emitida con el sistema nuevo: el total es el guardado al emitir. Antigua (de prueba): como antes.
+  const totalFactura = facNueva ? parseFloat(facNueva.importe_total) : (parseFloat(r.precio_estimado) || 0) + totalExtras + totalConceptosExtra;
+  const numeroFactura = facturaExistente.rows[0].numero_factura;
+  const fechaEmision = facturaExistente.rows[0].generada_en; // (16/10/2026) día en que se emitió: no cambia en copias ni reenvíos
 
   const fechaViaje = r.fecha ? fechaCliente(r.fecha, _lang) : '—';
   // (16/10/2026) Fecha de emisión = el día en que se creó la factura (hora de Canarias), también en las copias
   const fechaFactura = new Date(fechaEmision || new Date()).toLocaleDateString(LOCALE_CLIENTE[_lang] || 'es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: ZONA_HORARIA });
   const rutaTexto = ((await traducirLugarCliente(r.origen, _lang)) || '—') + ' → ' + ((await traducirLugarCliente(r.destino, _lang)) || '—');
   const categoriaTexto = (await traducirCategoriaCliente(r.categoria_nombre, _lang)) || '—';
+  // (10/12/2026) Importes con el formato del idioma (62,40 € en español; 62.40 € en inglés)
+  const eurosFac = function (n) { return new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + ' €'; };
   const nombreExtra = function(e) {
     if (_lang === 'es') return e.nombre;
     const t = obtenerTexto('extra_web_' + e.extra_id, _lang);
@@ -20599,9 +20564,22 @@ async function generarFacturaPDF(reservaId, lang) {
 
     // Datos cliente
     doc.fontSize(12).font(FUENTE_NEGRITA).fillColor('#555555').text(tf('fac_datos_cliente'), 50, y, { width: W }); y += 18;
-    lineaDoble(tf('fac_nombre'), r.nombre_cliente);
-    lineaDoble(tf('fac_email'), r.email_cliente);
-    lineaDoble(tf('fac_telefono'), r.telefono_cliente);
+    const dest = facNueva && facNueva.destinatario;
+    if (dest && dest.tipo === 'empresa') {
+      // (10/12/2026) A nombre de una empresa o autónomo (copia de «Mis datos» del día en que se emitió)
+      lineaDoble(tf('fac_razon_social'), dest.razon_social);
+      lineaDoble(tf('fac_nif'), dest.nif);
+      lineaDoble(tf('fac_direccion_fiscal'), [dest.direccion, dest.cp_ciudad, dest.pais].filter(Boolean).join(' · '));
+      lineaDoble(tf('fac_email'), dest.email);
+    } else if (dest) {
+      lineaDoble(tf('fac_nombre'), dest.nombre);
+      lineaDoble(tf('fac_email'), dest.email);
+      lineaDoble(tf('fac_telefono'), dest.telefono);
+    } else {
+      lineaDoble(tf('fac_nombre'), r.nombre_cliente);
+      lineaDoble(tf('fac_email'), r.email_cliente);
+      lineaDoble(tf('fac_telefono'), r.telefono_cliente);
+    }
     separador();
 
     // Detalle servicio
@@ -20618,21 +20596,49 @@ async function generarFacturaPDF(reservaId, lang) {
 
     // Importes
     doc.fontSize(12).font(FUENTE_NEGRITA).fillColor('#555555').text(tf('fac_importes'), 50, y, { width: W }); y += 18;
-    doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(tf('fac_traslado') + ' (' + categoriaTexto + ')', 50, y, { continued: true, width: W });
-    doc.font(FUENTE_NEGRITA).text('    ' + (parseFloat(r.precio_estimado) || 0).toFixed(2) + ' €'); y += 16;
-    extras.forEach(function(e) {
-      doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(tf('fac_extra') + ': ' + nombreExtra(e), 50, y, { continued: true, width: W });
-      doc.font(FUENTE_NEGRITA).text('    ' + parseFloat(e.precio_en_reserva).toFixed(2) + ' €'); y += 16;
-    });
-    conceptosExtra.forEach(function(c) {
-      doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(c.descripcion, 50, y, { continued: true, width: W });
-      doc.font(FUENTE_NEGRITA).text('    ' + parseFloat(c.importe).toFixed(2) + ' €'); y += 16;
-    });
+    const filaImporte = function (texto, importe) {
+      doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(texto, 50, y, { width: W - 90 });
+      doc.font(FUENTE_NEGRITA).text(eurosFac(importe), 50 + W - 90, y, { width: 90, align: 'right' });
+      y = Math.max(doc.y, y + 14) + 2;
+    };
+    if (facNueva) {
+      // (10/12/2026) Líneas guardadas al emitir: taxímetro, extras y conceptos, con su IGIC
+      (facNueva.lineas || []).forEach(function (l) {
+        let texto;
+        if (l.tipo === 'traslado') texto = tf('fac_traslado') + ' (' + categoriaTexto + ') — ' + tf('fac_taximetro');
+        else if (l.tipo === 'extra') texto = tf('fac_extra') + ': ' + nombreExtra({ nombre: l.nombre, extra_id: l.extra_id }) + (l.cantidad > 1 ? ' ×' + l.cantidad : '');
+        else texto = l.nombre;
+        filaImporte(texto, parseFloat(l.importe));
+      });
+      separador();
+      // Desglose del IGIC por tipo (las cifras las calculó el programa al emitir)
+      (facNueva.desglose_igic || []).forEach(function (g) {
+        if (g.exento) {
+          filaImporte(tf('fac_exento_igic'), parseFloat(g.base));
+          if (g.frase) { doc.fontSize(9).font(FUENTE).fillColor('#555555').text(g.frase, 50, y, { width: W }); y = doc.y + 4; }
+        } else {
+          const tipoTxt = 'IGIC ' + g.nombre + ' (' + new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { maximumFractionDigits: 2 }).format(g.pct) + ' %)';
+          filaImporte(tf('fac_base_imponible') + ' ' + tipoTxt, parseFloat(g.base));
+          filaImporte(tf('fac_cuota_igic') + ' ' + tipoTxt, parseFloat(g.cuota));
+        }
+      });
+    } else {
+      doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(tf('fac_traslado') + ' (' + categoriaTexto + ')', 50, y, { continued: true, width: W });
+      doc.font(FUENTE_NEGRITA).text('    ' + (parseFloat(r.precio_estimado) || 0).toFixed(2) + ' €'); y += 16;
+      extras.forEach(function(e) {
+        doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(tf('fac_extra') + ': ' + nombreExtra(e), 50, y, { continued: true, width: W });
+        doc.font(FUENTE_NEGRITA).text('    ' + parseFloat(e.precio_en_reserva).toFixed(2) + ' €'); y += 16;
+      });
+      conceptosExtra.forEach(function(c) {
+        doc.fontSize(11).font(FUENTE).fillColor('#1C1815').text(c.descripcion, 50, y, { continued: true, width: W });
+        doc.font(FUENTE_NEGRITA).text('    ' + parseFloat(c.importe).toFixed(2) + ' €'); y += 16;
+      });
+    }
     separador();
 
     // Total
     doc.fontSize(14).font(FUENTE_NEGRITA).fillColor('#1C1815').text(tf('fac_total') + ': ', 50, y, { continued: true, width: W });
-    doc.fillColor('#C1502E').text(totalFactura.toFixed(2) + ' €'); y += 25;
+    doc.fillColor('#C1502E').text(facNueva ? eurosFac(totalFactura) : totalFactura.toFixed(2) + ' €'); y += 25;
     separador();
 
     linea(tf('fac_gracias'), false, 10, '#555555');
@@ -20641,52 +20647,8 @@ async function generarFacturaPDF(reservaId, lang) {
   });
 }
 
-// ─── Admin: conceptos extra de factura ───────────────────────────────────────
-async function recalcularTotalFactura(facturaId) {
-  const f = await pool.query('SELECT reserva_id FROM facturas WHERE id = $1', [facturaId]);
-  if (!f.rows.length) return;
-  const reservaId = f.rows[0].reserva_id;
-  const r = await pool.query('SELECT precio_estimado FROM reservas WHERE id = $1', [reservaId]);
-  const base = parseFloat(r.rows[0]?.precio_estimado || 0);
-  const extrasR = await pool.query(
-    'SELECT COALESCE(SUM(precio_en_reserva),0) AS total FROM reservas_extras WHERE reserva_id = $1', [reservaId]
-  );
-  const totalExtras = parseFloat(extrasR.rows[0].total);
-  const conceptosR = await pool.query(
-    'SELECT COALESCE(SUM(importe),0) AS total FROM factura_conceptos_extra WHERE factura_id = $1', [facturaId]
-  );
-  const totalConceptos = parseFloat(conceptosR.rows[0].total);
-  const total = base + totalExtras + totalConceptos;
-  await pool.query('UPDATE facturas SET importe_total = $1 WHERE id = $2', [total, facturaId]);
-}
-
-app.post('/admin/facturas/:id/conceptos-extra', requireAdmin, asyncHandler(async (req, res) => {
-  const { descripcion, importe } = req.body;
-  if (!descripcion || !descripcion.trim()) return res.status(400).json({ error: 'La descripción es obligatoria.' });
-  const imp = parseFloat(importe);
-  if (isNaN(imp) || imp <= 0) return res.status(400).json({ error: 'El importe no es válido.' });
-  await pool.query(
-    'INSERT INTO factura_conceptos_extra (factura_id, descripcion, importe) VALUES ($1, $2, $3)',
-    [req.params.id, descripcion.trim(), imp]
-  );
-  await recalcularTotalFactura(req.params.id);
-  res.json({ ok: true });
-}));
-
-app.delete('/admin/facturas/conceptos-extra/:id', requireAdmin, asyncHandler(async (req, res) => {
-  const ceQ = await pool.query('SELECT factura_id FROM factura_conceptos_extra WHERE id = $1', [req.params.id]);
-  await pool.query('DELETE FROM factura_conceptos_extra WHERE id = $1', [req.params.id]);
-  if (ceQ.rows.length) await recalcularTotalFactura(ceQ.rows[0].factura_id);
-  res.json({ ok: true });
-}));
-
-app.get('/admin/facturas/:id/conceptos-extra', requireAdmin, asyncHandler(async (req, res) => {
-  const result = await pool.query(
-    'SELECT id, descripcion, importe FROM factura_conceptos_extra WHERE factura_id = $1 ORDER BY creado_en ASC',
-    [req.params.id]
-  );
-  res.json({ conceptos: result.rows });
-}));
+// (10/12/2026) Las facturas emitidas ya no se cambian: se quitaron las direcciones de «+ Conceptos» sobre una
+// factura emitida (factura_conceptos_extra solo se lee en las facturas antiguas, de prueba).
 
 // ─── Admin: configuración de facturación ─────────────────────────────────────
 app.get('/admin/facturacion', requireAdmin, asyncHandler(async (req, res) => {
@@ -20711,7 +20673,7 @@ app.get('/admin/facturas', requireAdmin, asyncHandler(async (req, res) => {
   const pnr = req.query.pnr ? req.query.pnr.trim() : null;
   let query = `
     SELECT f.id, f.numero_factura, f.importe_total, f.generada_en,
-           f.reserva_id, r.numero_reserva, r.nombre_cliente, r.email_cliente
+           f.reserva_id, r.numero_reserva, r.nombre_cliente, r.email_cliente, f.emails_envio, f.destinatario
     FROM facturas f
     JOIN reservas r ON r.id = f.reserva_id
     WHERE r.estado != 'cancelada'
@@ -20727,20 +20689,245 @@ app.get('/admin/facturas', requireAdmin, asyncHandler(async (req, res) => {
 }));
 
 // ─── Admin: enviar factura por id de factura ──────────────────────────────────
-app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, res) => {
-  const facturaQ = await pool.query('SELECT * FROM facturas WHERE id = $1', [req.params.id]);
-  if (!facturaQ.rows.length) return res.status(404).json({ error: 'Factura no encontrada.' });
+// ─── (10/12/2026) PASO 4: «🧾 FACTURAS POR EMITIR» ─────────────────────────────
+// Un viaje terminado por el chofer (cierres_servicio) sin factura queda aquí. El equipo lo revisa y pulsa
+// «✅ Emitir factura»: solo entonces tiene número. La factura guarda COPIA de todo (a nombre de quién, líneas,
+// tipos de IGIC y desglose), para que un cambio posterior no altere una factura ya emitida.
+const PLAZO_FACTURA_DIAS_HABILES = 3;
+
+function ymdCanarias(fecha) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Atlantic/Canary', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(fecha));
+}
+// Día hábil: de lunes a viernes y que no sea festivo (calendario de Admin → Contacto → «🏢 Oficinas (uso interno)»)
+function esDiaHabil(ymd, festivos) {
+  const d = new Date(ymd + 'T12:00:00Z').getUTCDay();
+  return d !== 0 && d !== 6 && !(festivos && festivos.has(ymd));
+}
+// Festivos de la oficina principal (la primera de la lista de Oficinas)
+async function festivosFacturacion() {
+  try {
+    const q = await pool.query(
+      `SELECT to_char(fecha, 'YYYY-MM-DD') AS f FROM oficinas_festivos
+        WHERE oficina_id = (SELECT id FROM oficinas ORDER BY orden, id LIMIT 1)`);
+    return new Set(q.rows.map(function (r) { return r.f; }));
+  } catch (e) { return new Set(); }
+}
+function sumarDiaYmd(ymd, n) {
+  const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+// Plazo: vence al 3.er día hábil (de lunes a viernes, sin festivos) después de terminar el viaje. Devuelve los días hábiles que quedan (0 = vence hoy; negativo = vencida).
+function plazoFactura(terminadoEn, hoyYmd, festivos) {
+  let vence = ymdCanarias(terminadoEn), cuenta = 0;
+  while (cuenta < PLAZO_FACTURA_DIAS_HABILES) { vence = sumarDiaYmd(vence, 1); if (esDiaHabil(vence, festivos)) cuenta++; }
+  hoyYmd = hoyYmd || ymdCanarias(new Date());
+  if (hoyYmd === vence) return { vence, quedan: 0 };
+  let n = 0, d = hoyYmd;
+  if (hoyYmd < vence) { while (d < vence) { d = sumarDiaYmd(d, 1); if (esDiaHabil(d, festivos)) n++; } return { vence, quedan: n }; }
+  while (d > vence) { if (esDiaHabil(d, festivos)) n++; d = sumarDiaYmd(d, -1); }
+  return { vence, quedan: -n };
+}
+
+function redondear2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
+
+// A nombre de quién va la factura y a qué emails se envía (de «Mis datos» del cliente, hoy)
+async function destinatarioFactura(r, db) {
+  const cd = (await (db || pool).query('SELECT * FROM clientes_datos WHERE LOWER(email_cliente) = LOWER($1) LIMIT 1', [r.email_cliente || ''])).rows[0];
+  if (cd && cd.factura_empresa && cd.fac_razon_social) {
+    const emails = [r.email_cliente, cd.fac_email].filter(Boolean).filter(function (e, i, a) { return a.map(function (x) { return x.toLowerCase(); }).indexOf(e.toLowerCase()) === i; });
+    return { destinatario: { tipo: 'empresa', razon_social: cd.fac_razon_social, nif: cd.fac_nif, direccion: cd.fac_direccion, cp_ciudad: cd.fac_cp_ciudad, pais: cd.fac_pais, email: cd.fac_email }, emails: emails };
+  }
+  return { destinatario: { tipo: 'particular', nombre: r.nombre_cliente, email: r.email_cliente, telefono: r.telefono_cliente }, emails: [r.email_cliente].filter(Boolean) };
+}
+
+// Líneas, IGIC y total de un viaje terminado, con los tipos de IGIC de hoy (Configuración fiscal y Extras)
+async function calcularFacturaDeCierre(c, db) {
+  db = db || pool;
+  const tipos = {};
+  (await db.query('SELECT id, nombre, porcentaje, exento, frase_exento FROM tipos_igic')).rows.forEach(function (t) { tipos[t.id] = t; });
+  const cfg = (await db.query('SELECT igic_traslado_id, igic_modelo FROM contab_config_fiscal WHERE id = 1')).rows[0] || {};
+  const tipoTraslado = tipos[cfg.igic_traslado_id];
+  // (13/12/2026) Modelo de IGIC (Configuración fiscal): 'uno' = un solo IGIC para todo (el del traslado);
+  // 'por_extra' = el traslado con el suyo y cada extra con el de su ficha en Extras
+  const igicPorExtra = cfg.igic_modelo === 'por_extra';
+  const extrasIgic = {};
+  (await db.query('SELECT id, igic_tipo_id FROM extras')).rows.forEach(function (e) { extrasIgic[e.id] = e.igic_tipo_id; });
+  const copiaTipo = function (t) { return t ? { igic_id: t.id, igic_nombre: t.nombre, igic_pct: t.porcentaje === null ? null : parseFloat(t.porcentaje), igic_exento: !!t.exento, igic_frase: t.frase_exento || '' } : { igic_id: null }; };
+  const lineas = [];
+  lineas.push(Object.assign({ tipo: 'traslado', importe: redondear2(parseFloat(c.importe_taximetro)) }, copiaTipo(tipoTraslado)));
+  (c.extras || []).forEach(function (x) {
+    const importe = redondear2((parseFloat(x.precio_unidad) || 0) * (parseInt(x.cantidad, 10) || 1));
+    if (importe <= 0) return; // lo gratis no va en la factura
+    lineas.push(Object.assign({ tipo: 'extra', extra_id: x.extra_id, nombre: x.nombre, cantidad: parseInt(x.cantidad, 10) || 1, importe: importe }, copiaTipo((igicPorExtra && tipos[extrasIgic[x.extra_id]]) || tipoTraslado)));
+  });
+  (c.conceptos || []).forEach(function (k) {
+    lineas.push(Object.assign({ tipo: 'concepto', nombre: k.descripcion, importe: redondear2(parseFloat(k.importe)) }, copiaTipo(tipoTraslado)));
+  });
+  // Error si algún tipo no se puede usar
+  for (const l of lineas) {
+    if (!l.igic_id) return { error: 'No hay IGIC del traslado elegido en 📒 Contabilidad → ⚙ Configuración fiscal.' };
+    if (!l.igic_exento && l.igic_pct === null) return { error: 'El tipo de IGIC «' + l.igic_nombre + '» no tiene %: ponlo en 📒 Contabilidad → ⚙ Configuración fiscal.' };
+  }
+  // Desglose por tipo: los importes llevan el IGIC incluido; base = total / (1 + %), cuota = total − base
+  const grupos = {};
+  lineas.forEach(function (l) {
+    const g = grupos[l.igic_id] = grupos[l.igic_id] || { nombre: l.igic_nombre, pct: l.igic_pct, exento: l.igic_exento, frase: l.igic_frase, total: 0 };
+    g.total = redondear2(g.total + l.importe);
+  });
+  const desglose = Object.keys(grupos).map(function (k) {
+    const g = grupos[k];
+    if (g.exento || !g.pct) return { nombre: g.nombre, pct: g.exento ? null : (g.pct || 0), exento: !!g.exento, frase: g.exento ? g.frase : '', base: g.total, cuota: 0 };
+    const base = redondear2(g.total / (1 + g.pct / 100));
+    return { nombre: g.nombre, pct: g.pct, exento: false, frase: '', base: base, cuota: redondear2(g.total - base) };
+  });
+  const total = redondear2(lineas.reduce(function (t, l) { return t + l.importe; }, 0));
+  return { lineas: lineas, desglose: desglose, total: total };
+}
+
+// Viajes terminados que aún no tienen factura
+async function leerFacturasPorEmitir(reservaId) {
+  const q = await pool.query(
+    `SELECT c.*, r.numero_reserva, r.fecha, r.hora, r.origen, r.destino, r.email_cliente, r.nombre_cliente, r.telefono_cliente,
+            r.completada_en, cv.nombre AS categoria_nombre, co.nombre AS chofer_nombre
+       FROM cierres_servicio c
+       JOIN reservas r ON r.id = c.reserva_id
+       LEFT JOIN categorias_vehiculos cv ON cv.id = r.categoria_id
+       LEFT JOIN conductores co ON co.id = c.conductor_id
+      WHERE r.estado = 'completada' AND NOT EXISTS (SELECT 1 FROM facturas f WHERE f.reserva_id = r.id)
+        AND ($1::int IS NULL OR r.id = $1)
+      ORDER BY COALESCE(r.completada_en, c.creado_en) ASC`, [reservaId || null]);
+  const hoy = ymdCanarias(new Date());
+  const festivos = await festivosFacturacion();
+  const lista = [];
+  for (const c of q.rows) {
+    const dest = await destinatarioFactura(c);
+    const calc = await calcularFacturaDeCierre(c);
+    lista.push({
+      reserva_id: c.reserva_id, numero_reserva: c.numero_reserva, fecha: c.fecha, hora: c.hora, origen: c.origen, destino: c.destino,
+      categoria: c.categoria_nombre, chofer: c.chofer_nombre,
+      destinatario: dest.destinatario, emails: dest.emails,
+      importe_taximetro: parseFloat(c.importe_taximetro), taximetro_chofer: c.taximetro_chofer === null ? null : parseFloat(c.taximetro_chofer),
+      extras: c.extras || [], conceptos: c.conceptos || [],
+      total: calc.error ? null : calc.total, desglose: calc.error ? [] : calc.desglose, error_igic: calc.error || null,
+      plazo: plazoFactura(c.completada_en || c.creado_en, hoy, festivos), revisado: !!c.revisado_en
+    });
+  }
+  return lista;
+}
+
+app.get('/admin/facturas-por-emitir', requireAdmin, asyncHandler(async (req, res) => {
+  const lista = await leerFacturasPorEmitir();
+  // Extras que el equipo puede añadir («+ Añadir extra»): los activos que se pueden cobrar, con su precio de plataforma
+  const disp = await pool.query(
+    `SELECT id, nombre, precio FROM extras WHERE activo = TRUE AND COALESCE(tipo_seleccion, 'checkbox') <> 'informativo'
+      ORDER BY depende_chofer DESC, bloque, orden, id`);
+  res.json({ lista: lista, extras_disponibles: disp.rows.map(function (e) { return { extra_id: e.id, nombre: e.nombre, precio: parseFloat(e.precio) || 0 }; }) });
+}));
+
+app.get('/admin/facturas-por-emitir/cuenta', requireAdmin, asyncHandler(async (req, res) => {
+  const q = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM cierres_servicio c JOIN reservas r ON r.id = c.reserva_id
+      WHERE r.estado = 'completada' AND NOT EXISTS (SELECT 1 FROM facturas f WHERE f.reserva_id = r.id)`);
+  res.json({ n: q.rows[0].n });
+}));
+
+// Guarda lo revisado (taxímetro, extras y conceptos) SIN emitir. Los precios de los extras no los manda la pantalla.
+async function guardarRevisionFactura(reservaId, body) {
+  const c = (await pool.query('SELECT * FROM cierres_servicio WHERE reserva_id = $1', [reservaId])).rows[0];
+  if (!c) return { ok: false, error: 'Este viaje no está en «Facturas por emitir».' };
+  if ((await pool.query('SELECT 1 FROM facturas WHERE reserva_id = $1', [reservaId])).rows.length) return { ok: false, error: 'Esta reserva ya tiene factura emitida.' };
+  const impTxt = String(body.importe_taximetro === undefined ? '' : body.importe_taximetro).trim().replace(/\s/g, '').replace(',', '.');
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(impTxt) || !(parseFloat(impTxt) > 0)) return { ok: false, error: 'El importe del taxímetro no es válido.' };
+  const actuales = {};
+  (c.extras || []).forEach(function (x) { actuales[x.extra_id] = x; });
+  const extras = [];
+  const vistos = {};
+  for (const x of (Array.isArray(body.extras) ? body.extras : [])) {
+    const id = parseInt(x.extra_id, 10);
+    if (!id || vistos[id]) continue;
+    vistos[id] = true;
+    if (actuales[id]) { extras.push(actuales[id]); continue; }
+    const e = (await pool.query(`SELECT id, nombre, precio FROM extras WHERE id = $1 AND activo = TRUE AND COALESCE(tipo_seleccion, 'checkbox') <> 'informativo'`, [id])).rows[0];
+    if (!e) return { ok: false, error: 'Uno de los extras no se puede añadir.' };
+    extras.push({ extra_id: e.id, nombre: e.nombre, cantidad: 1, precio_unidad: parseFloat(e.precio) || 0, reservado: false, anadido_por: 'equipo' });
+  }
+  const conceptos = [];
+  for (const k of (Array.isArray(body.conceptos) ? body.conceptos : [])) {
+    const d = String(k.descripcion || '').trim().slice(0, 200);
+    const iTxt = String(k.importe === undefined ? '' : k.importe).trim().replace(',', '.');
+    if (!d) return { ok: false, error: 'Hay un concepto sin descripción.' };
+    if (!/^\d{1,5}(\.\d{1,2})?$/.test(iTxt) || !(parseFloat(iTxt) > 0)) return { ok: false, error: 'El importe del concepto «' + d + '» no es válido.' };
+    conceptos.push({ descripcion: d, importe: parseFloat(iTxt) });
+  }
+  const imp = parseFloat(impTxt);
+  const total = redondear2(imp + extras.reduce(function (t, x) { return t + x.precio_unidad * x.cantidad; }, 0) + conceptos.reduce(function (t, k) { return t + k.importe; }, 0));
+  await pool.query(
+    `UPDATE cierres_servicio SET importe_taximetro = $2, extras = $3::jsonb, conceptos = $4::jsonb, total_cobrado = $5, revisado_en = NOW() WHERE reserva_id = $1`,
+    [reservaId, imp, JSON.stringify(extras), JSON.stringify(conceptos), total]);
+  return { ok: true };
+}
+
+app.post('/admin/facturas-por-emitir/:id/guardar', requireAdmin, asyncHandler(async (req, res) => {
+  const r = await guardarRevisionFactura(parseInt(req.params.id, 10), req.body || {});
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  res.json({ ok: true });
+}));
+
+// «✅ Emitir factura»: número de la serie del cliente, fecha, copia de todo, PDF y envío (emails + WhatsApp)
+app.post('/admin/facturas-por-emitir/:id/emitir', requireAdmin, asyncHandler(async (req, res) => {
+  const reservaId = parseInt(req.params.id, 10);
+  if (req.body && req.body.importe_taximetro !== undefined) {
+    const g = await guardarRevisionFactura(reservaId, req.body);
+    if (!g.ok) return res.status(400).json({ error: g.error });
+  }
+  const client = await pool.connect();
+  let facturaId, numero;
+  try {
+    await client.query('BEGIN');
+    // Una sola a la vez por reserva: si dos personas pulsan a la vez, la segunda espera y ve que ya está emitida
+    const rq = await client.query('SELECT * FROM reservas WHERE id = $1 FOR UPDATE', [reservaId]);
+    const r = rq.rows[0];
+    const c = (await client.query('SELECT * FROM cierres_servicio WHERE reserva_id = $1', [reservaId])).rows[0];
+    if (!r || !c || r.estado !== 'completada') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Este viaje no está en «Facturas por emitir».' }); }
+    if ((await client.query('SELECT 1 FROM facturas WHERE reserva_id = $1', [reservaId])).rows.length) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Esta reserva ya tiene factura emitida.' }); }
+    const calc = await calcularFacturaDeCierre(c, client);
+    if (calc.error) { await client.query('ROLLBACK'); return res.status(400).json({ error: calc.error }); }
+    const dest = await destinatarioFactura(r, client);
+    numero = await siguienteNumeroSerie('cliente');
+    const ins = await client.query(
+      `INSERT INTO facturas (reserva_id, numero_factura, importe_total, destinatario, lineas, desglose_igic, emails_envio)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7) RETURNING id`,
+      [reservaId, numero, calc.total, JSON.stringify(dest.destinatario), JSON.stringify(calc.lineas), JSON.stringify(calc.desglose), dest.emails.join(',')]);
+    facturaId = ins.rows[0].id;
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (e2) {}
+    throw e;
+  } finally {
+    client.release();
+  }
+  // Envío: si falla, la factura queda emitida y se puede reenviar con «📧 Enviar»
+  let envio;
+  try { envio = await enviarFacturaCliente(facturaId, null); } catch (e) { envio = { ok: false, error: e.message }; }
+  res.json({ ok: true, numero_factura: numero, enviada: !!(envio && envio.ok), emails: (envio && envio.emails) || [], error_envio: envio && !envio.ok ? envio.error : null });
+}));
+
+// (10/12/2026) Envía una factura ya emitida: email con el PDF (a un email escrito a mano o, si no,
+// a los guardados al emitirla) y WhatsApp al teléfono del cliente. Lo usan «📧 Enviar» y «✅ Emitir factura».
+async function enviarFacturaCliente(facturaId, emailDestino) {
+  const facturaQ = await pool.query('SELECT * FROM facturas WHERE id = $1', [facturaId]);
+  if (!facturaQ.rows.length) return { ok: false, status: 404, error: 'Factura no encontrada.' };
   const factura = facturaQ.rows[0];
-  const emailDestino = (req.body.email_destino || req.body.email || '').trim() || null;
 
   const reservaQ = await pool.query('SELECT * FROM reservas WHERE id = $1', [factura.reserva_id]);
-  if (!reservaQ.rows.length) return res.status(404).json({ error: 'Reserva no encontrada.' });
+  if (!reservaQ.rows.length) return { ok: false, status: 404, error: 'Reserva no encontrada.' };
   const r = reservaQ.rows[0];
-  const emailFinal = emailDestino || r.email_cliente;
-  if (!emailFinal) return res.status(400).json({ error: 'No hay email de destino.' });
+  // (10/12/2026) Sin email escrito a mano: a los emails guardados al emitir (cliente y, si la pidió, empresa)
+  const emailsFinal = (emailDestino || factura.emails_envio || r.email_cliente || '').split(',').map(function (e) { return e.trim(); }).filter(Boolean);
+  if (!emailsFinal.length) return { ok: false, status: 400, error: 'No hay email de destino.' };
 
   const resultado = await generarFacturaPDF(factura.reserva_id, 'cliente');
-  if (!resultado) return res.status(500).json({ error: 'Error generando la factura.' });
+  if (!resultado) return { ok: false, status: 500, error: 'Error generando la factura.' };
 
   const _pf = await obtenerPlantilla('cliente_factura', {
     nombre_cliente: r.nombre_cliente,
@@ -20751,7 +20938,7 @@ app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, re
     fecha: fechaCliente(r.fecha, r.lang_cliente || 'es'),
     hora: r.hora ? r.hora.slice(0,5) : '—'
   }, r.lang_cliente || 'es');
-  await enviarEmailConAdjunto({
+  for (const emailFinal of emailsFinal) await enviarEmailConAdjunto({
     to: emailFinal,
     subject: (_pf && _pf.asunto) || ('📄 Factura ' + factura.numero_factura + ' — Reserva ' + r.numero_reserva),
     html: plantillaEmail((_pf && _pf.email) || `<p>Hola <strong>${r.nombre_cliente}</strong>,</p><p>Adjuntamos la factura <strong>${factura.numero_factura}</strong> correspondiente a tu reserva <strong>${r.numero_reserva}</strong>.</p><p>Gracias por viajar con Traslados GC.</p>`),
@@ -20770,6 +20957,13 @@ app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, re
       );
     } catch(e) { console.warn('Error encolando WhatsApp factura (Facturas):', e.message); }
   }
+  return { ok: true, emails: emailsFinal };
+}
+
+app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, res) => {
+  const emailDestino = (req.body.email_destino || req.body.email || '').trim() || null;
+  const r = await enviarFacturaCliente(req.params.id, emailDestino);
+  if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
   res.json({ ok: true });
 }));
 
@@ -20783,7 +20977,8 @@ app.get('/admin/reservas/:id/factura', requireAdmin, asyncHandler(async (req, re
   const facturaQ = await pool.query('SELECT numero_factura FROM facturas WHERE reserva_id = $1 ORDER BY generada_en DESC LIMIT 1', [req.params.id]);
 
   const factPdfAdmin = await generarFacturaPDF(req.params.id);
-  if (!factPdfAdmin) return res.status(500).json({ error: 'Error generando factura.' });
+  // (10/12/2026) Ya no se crea una factura al descargarla: sin factura emitida, no hay PDF
+  if (!factPdfAdmin) return res.status(404).json({ error: 'Esta reserva aún no tiene factura emitida. Si el viaje está terminado, está en Facturación → «🧾 Facturas por emitir».' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', 'attachment; filename="factura-' + pnr + '.pdf"');
   res.send(factPdfAdmin.buffer);
@@ -24117,6 +24312,7 @@ async function initSeriesEIgic() {
     );
     ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS igic_traslado_id INT;
     ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS igic_comision_tipo_id INT;
+    ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS igic_modelo TEXT NOT NULL DEFAULT 'uno';
     ALTER TABLE extras ADD COLUMN IF NOT EXISTS igic_tipo_id INT;
   `);
   var anio = anioCanarias();
@@ -24130,6 +24326,18 @@ async function initSeriesEIgic() {
       [cfg.igic_especial !== null && cfg.igic_especial !== undefined ? cfg.igic_especial : null]);
     await pool.query('UPDATE contab_config_fiscal SET igic_traslado_id = COALESCE(igic_traslado_id, $1), igic_comision_tipo_id = COALESCE(igic_comision_tipo_id, $1) WHERE id=1', [gen.rows[0].id]);
   }
+  // (10/12/2026) Paso 4: la factura se emite desde «🧾 Facturas por emitir» y guarda copia de todo
+  await pool.query(`
+    ALTER TABLE cierres_servicio ADD COLUMN IF NOT EXISTS taximetro_chofer NUMERIC(10,2);
+    ALTER TABLE cierres_servicio ADD COLUMN IF NOT EXISTS extras_chofer JSONB;
+    ALTER TABLE cierres_servicio ADD COLUMN IF NOT EXISTS conceptos JSONB NOT NULL DEFAULT '[]'::jsonb;
+    ALTER TABLE cierres_servicio ADD COLUMN IF NOT EXISTS revisado_en TIMESTAMPTZ;
+    UPDATE cierres_servicio SET taximetro_chofer = importe_taximetro, extras_chofer = extras WHERE taximetro_chofer IS NULL;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS destinatario JSONB;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS lineas JSONB;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS desglose_igic JSONB;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS emails_envio TEXT;
+  `);
   // Un extra sin IGIC elegido lleva el del traslado (por defecto, General)
   await pool.query('UPDATE extras SET igic_tipo_id = (SELECT igic_traslado_id FROM contab_config_fiscal WHERE id=1) WHERE igic_tipo_id IS NULL');
   // Series de partida: siguen el número real de hoy
@@ -24225,7 +24433,7 @@ app.post('/admin/contabilidad/config-fiscal', requireAdmin, asyncHandler(async f
         mapa[tt.key] = ins.rows[0].id;
       }
     }
-    await client.query('UPDATE contab_config_fiscal SET igic_traslado_id=$1 WHERE id=1', [mapa[b.igic_traslado_key]]);
+    await client.query('UPDATE contab_config_fiscal SET igic_traslado_id=$1, igic_modelo=$2 WHERE id=1', [mapa[b.igic_traslado_key], b.igic_modelo === 'por_extra' ? 'por_extra' : 'uno']);
     var idsFinales = Object.keys(mapa).map(function(k2) { return mapa[k2]; });
     var aBorrar = existentes.filter(function(e) { return idsFinales.indexOf(e.id) === -1; }).map(function(e) { return e.id; });
     if (aBorrar.length) {
