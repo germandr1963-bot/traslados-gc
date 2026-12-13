@@ -3934,6 +3934,24 @@ Un saludo cordial, 🙏
 <strong>El equipo de Traslados GC</strong>
 `,
       cuerpo_whatsapp: '*{asunto_libre}*\n\nHola, *{nombre_chofer}* 👋\n\n{mensaje_libre}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
+    // (13/12/2026) Factura mensual de comisión: una al mes con todos los viajes del chofer
+    { clave: 'chofer_factura_comision_mensual', nombre: 'Factura de comisi\u00f3n mensual (al chofer)', categoria: 'chofer',
+      asunto_email: 'Factura de comisi\u00f3n {numero_factura} \u2014 {mes}',
+      cuerpo_email: `
+Hola, <strong>{nombre_chofer}</strong> 👋
+
+Adjuntamos la factura de comisi\u00f3n <strong>{numero_factura}</strong> de <strong>{mes}</strong>, con todos tus viajes del mes.
+<div class="info-box">
+  📅 <strong>Mes:</strong> {mes}
+  🚖 <strong>Viajes:</strong> {num_viajes}
+  💶 <strong>Total de la comisi\u00f3n:</strong> {importe} €
+</div>
+Gracias por tu colaboraci\u00f3n.
+
+Un saludo cordial, 🙏
+<strong>El equipo de Traslados GC</strong>
+`,
+      cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\nAdjuntamos la factura de comisi\u00f3n *{numero_factura}* de *{mes}*, con todos tus viajes del mes.\n\n📅 Mes: {mes}\n🚖 Viajes: {num_viajes}\n💶 Total de la comisi\u00f3n: {importe} €\n\nGracias por tu colaboraci\u00f3n.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     { clave: 'chofer_factura_comision', nombre: 'Factura de comisi\u00f3n (al chofer)', categoria: 'chofer',
       asunto_email: 'Factura de comisi\u00f3n {numero_factura} \u2014 Reserva {numero_reserva}',
       cuerpo_email: `
@@ -22603,6 +22621,7 @@ const VARIABLES_PLANTILLAS = {
   chofer_enlace_sin_chofer:      { email: null, wa: ['numero_reserva'] },
   chofer_enlace_sin_servicio:    { email: null, wa: [] },
   chofer_enlace_terminado:       { email: null, wa: ['numero_reserva'] },
+  chofer_factura_comision_mensual: { email: ['nombre_chofer', 'numero_factura', 'mes', 'num_viajes', 'importe'], wa: ['nombre_chofer', 'numero_factura', 'mes', 'num_viajes', 'importe'] },
   chofer_factura_comision:       { email: ['nombre_chofer', 'numero_factura', 'numero_reserva', 'origen', 'destino', 'fecha', 'importe'], wa: ['nombre_chofer', 'numero_factura', 'numero_reserva', 'origen', 'destino', 'fecha', 'importe'] },
   chofer_gracias_servicio:       { email: ['nombre_chofer', 'numero_reserva', 'origen', 'destino', 'fecha'], wa: ['nombre_chofer', 'numero_reserva', 'origen', 'destino', 'fecha'] },
   chofer_recuperar_password:     { email: ['nombre_chofer', 'enlace_recuperacion'], wa: null },
@@ -23960,16 +23979,29 @@ app.get('/admin/contabilidad/comisiones', requireAdmin, asyncHandler(async funct
             f.comision_cobrada, f.fecha_cobro_comision,
             f.forma_cobro_comision AS forma_cobro,
             r.numero_reserva, r.nombre_cliente, r.origen, r.destino, r.fecha AS fecha_viaje,
-            r.conductor_id,
+            COALESCE(cs.conductor_id, r.conductor_id) AS conductor_id, (f.comision_importe IS NOT NULL) AS importe_a_mano,
             CASE WHEN f.comision_cobrada THEN 'cobrada' ELSE 'pendiente' END AS estado,
-            co.nombre AS nombre_conductor, co.email AS email_conductor, co.telefono AS telefono_conductor
+            co.nombre AS nombre_conductor, co.email AS email_conductor, co.telefono AS telefono_conductor,
+            fc.numero_factura AS factura_comision, fc.tipo AS factura_comision_tipo, fc.periodo AS factura_comision_periodo
      FROM facturas f
      JOIN reservas r ON r.id = f.reserva_id
-     LEFT JOIN conductores co ON co.id = r.conductor_id
+     LEFT JOIN cierres_servicio cs ON cs.reserva_id = r.id
+     LEFT JOIN conductores co ON co.id = COALESCE(cs.conductor_id, r.conductor_id)
+     LEFT JOIN comision_viajes cv ON cv.reserva_id = r.id
+     LEFT JOIN contab_facturas_comision fc ON fc.id = cv.factura_comision_id
      WHERE ` + conditions.join(' AND ') + `
      ORDER BY f.generada_en DESC`,
     [...vals, comisionDefecto]
   );
+  // (13/12/2026) Importe de cada viaje: el puesto a mano o, si no, el del acuerdo del chofer (personal o general)
+  const acuerdos = {};
+  for (const r of rows.rows) {
+    if (r.conductor_id && !acuerdos[r.conductor_id]) acuerdos[r.conductor_id] = await acuerdoComisionChofer(r.conductor_id);
+    const a = r.conductor_id ? acuerdos[r.conductor_id] : null;
+    if (!r.importe_a_mano && a) r.comision_importe = a.importe;
+    r.factura_modo = a ? a.factura_modo : null;
+    if (r.factura_comision_periodo) r.factura_comision_mes = nombreMes(r.factura_comision_periodo);
+  }
   res.json({ comisiones: rows.rows, comision_defecto: comisionDefecto });
 }));
 
@@ -23991,123 +24023,386 @@ app.post('/admin/contabilidad/comisiones/:id/cobrada', requireAdmin, asyncHandle
 // POST actualizar importe de comision
 app.post('/admin/contabilidad/comisiones/:id/importe', requireAdmin, asyncHandler(async function(req, res) {
   var { comision_importe } = req.body;
+  // (13/12/2026) Un viaje ya facturado al chofer no cambia de importe
+  var yaFac = await pool.query('SELECT fc.numero_factura FROM facturas f JOIN comision_viajes cv ON cv.reserva_id = f.reserva_id JOIN contab_facturas_comision fc ON fc.id = cv.factura_comision_id WHERE f.id = $1', [req.params.id]);
+  if (yaFac.rows.length) return res.json({ ok: false, error: 'Este viaje ya está en la factura de comisión ' + yaFac.rows[0].numero_factura + '.' });
   await pool.query('UPDATE facturas SET comision_importe=$1 WHERE id=$2', [parseFloat(comision_importe) || null, req.params.id]);
   res.json({ ok: true });
 }));
 
-// POST generar y enviar factura de comision al conductor
-app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, asyncHandler(async function(req, res) {
-  var fQ = await pool.query(
-    `SELECT f.*, r.numero_reserva, r.origen, r.destino, r.fecha AS fecha_viaje,
-            co.id AS conductor_id, co.nombre AS nombre_conductor,
-            co.email AS email_conductor, co.telefono AS telefono_conductor
-     FROM facturas f
-     JOIN reservas r ON r.id = f.reserva_id
-     LEFT JOIN conductores co ON co.id = r.conductor_id
-     WHERE f.id = $1`, [req.params.id]
-  );
-  if (!fQ.rows.length) return res.status(404).json({ error: 'Factura no encontrada.' });
-  var f = fQ.rows[0];
-  // Comprobar si ya existe factura de comision para esta factura
-  var existeQ = await pool.query('SELECT id, numero_factura, pdf FROM contab_facturas_comision WHERE factura_id=$1 LIMIT 1', [f.id]);
-  if (existeQ.rows.length && existeQ.rows[0].pdf) {
-    // Ya existe — reenviar la misma
-    var fc = existeQ.rows[0];
-    if (f.email_conductor) {
-      try {
-        await enviarEmailConAdjunto({
-          to: f.email_conductor,
-          subject: 'Factura comision ' + fc.numero_factura + ' — Reserva ' + f.numero_reserva,
-          html: plantillaEmail('<p>Estimado/a <strong>' + (f.nombre_conductor||'conductor') + '</strong>,</p><p>Adjuntamos de nuevo la factura de comision <strong>' + fc.numero_factura + '</strong> por la intermediacion del traslado <strong>' + (f.numero_reserva||'—') + '</strong>.</p><p>Gracias por su colaboracion.<br><strong>El equipo de Traslados GC</strong></p>'),
-          adjunto: { filename: 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf', content: fc.pdf }
-        });
-      } catch(e) { console.warn('Email reenvio factura conductor:', e.message); }
-    }
-    return res.json({ ok: true, numero_factura: fc.numero_factura, importe: f.comision_importe, reenviada: true });
+// ─── (13/12/2026) PASO 6: COMISIÓN AL CHOFER ────────────────────────────────────────────────
+// Regla general (⚙ Configuración fiscal): importe por viaje, IGIC incluido o aparte, IGIC de la comisión
+// y factura por viaje o mensual. Cada chofer puede tener un «Acuerdo personal» en su ficha.
+// Un viaje va en UNA sola factura de comisión (tabla comision_viajes). El importe de un viaje concreto
+// se puede cambiar en «💰 Comisiones» (facturas.comision_importe) antes de facturarlo.
+// La factura mensual es recapitulativa: una por chofer y mes con todos sus viajes del mes (por la fecha
+// del servicio); se emite con el botón «✅ Emitir» en «💰 Comisiones», cuando el mes ya ha terminado.
+
+// El acuerdo que se aplica a un chofer (el suyo o el general), con su tipo de IGIC
+async function acuerdoComisionChofer(conductorId, db) {
+  db = db || pool;
+  const cfg = (await db.query('SELECT comision_por_defecto, comision_igic_modo, comision_factura_modo, igic_comision_tipo_id FROM contab_config_fiscal WHERE id=1')).rows[0] || {};
+  const ch = conductorId ? (await db.query('SELECT comision_personal, comision_importe, comision_igic_modo, comision_igic_tipo_id, comision_factura_modo FROM conductores WHERE id=$1', [conductorId])).rows[0] : null;
+  const personal = !!(ch && ch.comision_personal);
+  const a = personal
+    ? { origen: 'personal', importe: parseFloat(ch.comision_importe || 0), igic_modo: ch.comision_igic_modo === 'aparte' ? 'aparte' : 'incluido', tipo_id: ch.comision_igic_tipo_id, factura_modo: ch.comision_factura_modo === 'por_viaje' ? 'por_viaje' : 'mensual' }
+    : { origen: 'general', importe: parseFloat(cfg.comision_por_defecto || 0), igic_modo: cfg.comision_igic_modo === 'aparte' ? 'aparte' : 'incluido', tipo_id: cfg.igic_comision_tipo_id, factura_modo: cfg.comision_factura_modo === 'por_viaje' ? 'por_viaje' : 'mensual' };
+  const t = a.tipo_id ? (await db.query('SELECT id, nombre, porcentaje, exento, frase_exento FROM tipos_igic WHERE id=$1', [a.tipo_id])).rows[0] : null;
+  a.igic = t ? { id: t.id, nombre: t.nombre, pct: t.porcentaje === null ? null : parseFloat(t.porcentaje), exento: !!t.exento, frase: t.frase_exento || '' } : null;
+  return a;
+}
+
+// Base, IGIC y total de una suma de comisiones, según el acuerdo
+function calcularComision(suma, a) {
+  suma = redondear2(suma);
+  if (!a.igic) return { error: 'Falta el «IGIC de la comisión» en 📒 Contabilidad → ⚙ Configuración fiscal.' };
+  if (a.igic.exento || !a.igic.pct) {
+    if (!a.igic.exento && a.igic.pct === null) return { error: 'El tipo de IGIC «' + a.igic.nombre + '» no tiene %.' };
+    return { base: suma, cuota: 0, total: suma };
   }
-  var cfgQ = await pool.query('SELECT * FROM configuracion_facturacion WHERE id=1');
-  var cfg = cfgQ.rows[0] || {};
-  var cfgFQ = await pool.query('SELECT * FROM contab_config_fiscal WHERE id=1');
-  var cfgF = cfgFQ.rows[0] || {};
-  var comision = parseFloat(f.comision_importe || cfgF.comision_por_defecto || 0);
-  if (comision <= 0) return res.json({ ok: false, error: 'La comision es 0. Configura el importe en Configuracion fiscal.' });
-  var numFactura = await siguienteNumeroSerie('comision'); // (10/12/2026) serie de comisiones, con su contador
-  var fechaViaje = f.fecha_viaje ? new Date(f.fecha_viaje).toLocaleDateString('es-ES', {day:'numeric',month:'long',year:'numeric'}) : '—';
-  var fechaHoy = new Date().toLocaleDateString('es-ES', {day:'numeric',month:'long',year:'numeric'});
-  var PDFDocument = require('pdfkit');
-  var pdfBuffer = await new Promise(function(resolve, reject) {
-    var doc = new PDFDocument({ size: 'A4', margin: 50 });
-    var chunks = []; doc.on('data', function(c){chunks.push(c);}); doc.on('end', function(){resolve(Buffer.concat(chunks));}); doc.on('error', reject);
-    var W = doc.page.width - 100; var y = 50;
-    var lin = function(t,b,s,c){if(!t)return;s=s||11;c=c||'#1C1815';doc.fontSize(s).font(b?'Helvetica-Bold':'Helvetica').fillColor(c).text(t,50,y,{width:W});y+=s+5;};
-    var ld = function(l,v){doc.fontSize(11).font('Helvetica-Bold').fillColor('#1C1815').text(l+': ',50,y,{continued:true,width:W});doc.font('Helvetica').fillColor('#333333').text(v||'—',{width:W});y=doc.y+4;};
-    var sep = function(){y+=6;doc.moveTo(50,y).lineTo(50+W,y).strokeColor('#AAAAAA').lineWidth(0.5).stroke();y+=10;};
-    doc.fontSize(18).font('Helvetica-Bold').fillColor('#1C1815').text(cfg.razon_social||'Traslados GC',50,y,{width:W});y+=24;
-    if(cfg.nif) lin('NIF: '+cfg.nif,false,10,'#555555');
-    if(cfg.direccion) lin(cfg.direccion,false,10,'#555555');
-    if(cfg.codigo_postal||cfg.ciudad) lin([cfg.codigo_postal,cfg.ciudad].filter(Boolean).join(' '),false,10,'#555555');
-    if(cfg.email) lin(cfg.email,false,10,'#555555');
-    if(cfg.telefono) lin(cfg.telefono,false,10,'#555555');
+  if (a.igic_modo === 'aparte') {
+    const cuota = redondear2(suma * a.igic.pct / 100);
+    return { base: suma, cuota: cuota, total: redondear2(suma + cuota) };
+  }
+  const base = redondear2(suma / (1 + a.igic.pct / 100));
+  return { base: base, cuota: redondear2(suma - base), total: suma };
+}
+
+// Texto corto del acuerdo (Admin): «5,00 € · IGIC incluido · factura mensual»
+function resumenAcuerdo(a) {
+  return a.importe.toFixed(2).replace('.', ',') + ' € · ' + (a.igic_modo === 'aparte' ? 'IGIC aparte' : 'IGIC incluido') +
+    (a.igic ? ' (' + a.igic.nombre + (a.igic.exento ? '' : ' ' + String(a.igic.pct).replace('.', ',') + ' %') + ')' : '') +
+    ' · factura ' + (a.factura_modo === 'por_viaje' ? 'por viaje' : 'mensual');
+}
+
+// Datos del chofer para la factura (copia de su ficha)
+function destinatarioComision(co) {
+  return { nombre: co.nombre || '', nif: co.documento || '', direccion: co.direccion || '', cp: co.cp || '', municipio: co.municipio || '', email: co.email || '', telefono: co.telefono || '' };
+}
+
+// Viajes terminados de un mes aún sin factura de comisión (por la fecha del servicio)
+async function viajesComisionPendientes(mes, conductorId, db) {
+  db = db || pool;
+  const q = await db.query(
+    `SELECT r.id AS reserva_id, r.numero_reserva, r.fecha, r.origen, r.destino, COALESCE(c.conductor_id, r.conductor_id) AS conductor_id, fv.comision_importe
+       FROM reservas r
+       LEFT JOIN cierres_servicio c ON c.reserva_id = r.id
+       LEFT JOIN LATERAL (SELECT comision_importe FROM facturas WHERE reserva_id = r.id AND COALESCE(tipo, 'factura') = 'factura' AND anulada_por_id IS NULL
+                           ORDER BY generada_en DESC, id DESC LIMIT 1) fv ON TRUE
+      WHERE r.estado = 'completada' AND to_char(r.fecha, 'YYYY-MM') = $1
+        AND COALESCE(c.conductor_id, r.conductor_id) IS NOT NULL
+        AND ($2::int IS NULL OR COALESCE(c.conductor_id, r.conductor_id) = $2)
+        AND NOT EXISTS (SELECT 1 FROM comision_viajes cv WHERE cv.reserva_id = r.id)
+      ORDER BY r.fecha, r.hora, r.id`, [mes, conductorId || null]);
+  return q.rows;
+}
+
+function mesCanarias(desplazamiento) {
+  const hoy = ymdCanarias(new Date());
+  let y = parseInt(hoy.slice(0, 4), 10), m = parseInt(hoy.slice(5, 7), 10) + (desplazamiento || 0);
+  while (m < 1) { m += 12; y--; }
+  while (m > 12) { m -= 12; y++; }
+  return y + '-' + String(m).padStart(2, '0');
+}
+function nombreMes(mes) {
+  return new Date(Date.UTC(parseInt(mes.slice(0, 4), 10), parseInt(mes.slice(5, 7), 10) - 1, 15)).toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+// Lista «📅 Facturas mensuales de comisión por emitir» de un mes ya terminado
+async function leerComisionesMensuales(mes) {
+  const viajes = await viajesComisionPendientes(mes, null);
+  const porChofer = {};
+  for (const v of viajes) (porChofer[v.conductor_id] = porChofer[v.conductor_id] || []).push(v);
+  const lista = [];
+  for (const id of Object.keys(porChofer)) {
+    const a = await acuerdoComisionChofer(parseInt(id, 10));
+    if (a.factura_modo !== 'mensual') continue;
+    const co = (await pool.query('SELECT id, nombre, documento, direccion, cp, municipio, email, telefono FROM conductores WHERE id=$1', [id])).rows[0];
+    if (!co) continue;
+    const lineas = porChofer[id].map(function (v) {
+      return { reserva_id: v.reserva_id, numero_reserva: v.numero_reserva, fecha: ymdDeFecha(v.fecha), origen: v.origen, destino: v.destino,
+        importe: redondear2(v.comision_importe !== null && v.comision_importe !== undefined ? parseFloat(v.comision_importe) : a.importe) };
+    });
+    const suma = lineas.reduce(function (t, l) { return t + l.importe; }, 0);
+    const calc = calcularComision(suma, a);
+    const faltan = ['documento', 'direccion', 'cp', 'municipio'].filter(function (k) { return !co[k]; });
+    lista.push({ conductor_id: co.id, nombre: co.nombre, email: co.email, acuerdo: a, resumen_acuerdo: resumenAcuerdo(a), viajes: lineas,
+      suma: redondear2(suma), base: calc.base, cuota: calc.cuota, total: calc.total, error: calc.error || (faltan.length ? 'Faltan datos en su ficha: ' + faltan.map(function (k) { return { documento: 'Documento (DNI/NIE)', direccion: 'Dirección', cp: 'Código postal', municipio: 'Municipio' }[k]; }).join(', ') + '.' : null) });
+  }
+  lista.sort(function (x, y) { return String(x.nombre).localeCompare(String(y.nombre), 'es'); });
+  return lista;
+}
+function ymdDeFecha(f) {
+  if (!f) return null;
+  if (typeof f === 'string') return f.slice(0, 10);
+  return f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0');
+}
+function fechaLargaEs(ymd) {
+  if (!ymd) return '—';
+  return new Date(Date.UTC(parseInt(ymd.slice(0, 4), 10), parseInt(ymd.slice(5, 7), 10) - 1, parseInt(ymd.slice(8, 10), 10), 12)).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+// PDF de la factura de comisión (por viaje o mensual), siempre en español
+async function generarPdfComision(fc) {
+  const cfg = (await pool.query('SELECT * FROM configuracion_facturacion WHERE id=1')).rows[0] || {};
+  const PDFDocument = require('pdfkit');
+  const euros = function (n) { return new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + ' €'; };
+  return new Promise(function (resolve, reject) {
+    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const chunks = []; doc.on('data', function (c) { chunks.push(c); }); doc.on('end', function () { resolve(Buffer.concat(chunks)); }); doc.on('error', reject);
+    let F = 'Helvetica', FB = 'Helvetica-Bold';
+    try {
+      const _fR = path.join(__dirname, 'fonts', 'DejaVuSans.ttf'), _fB = path.join(__dirname, 'fonts', 'DejaVuSans-Bold.ttf');
+      if (require('fs').existsSync(_fR) && require('fs').existsSync(_fB)) { doc.registerFont('Texto', _fR); doc.registerFont('TextoNegrita', _fB); F = 'Texto'; FB = 'TextoNegrita'; }
+    } catch (e) {}
+    const W = doc.page.width - 100; let y = 50;
+    const lin = function (t, b, s, c) { if (!t) return; s = s || 11; doc.fontSize(s).font(b ? FB : F).fillColor(c || '#1C1815').text(t, 50, y, { width: W }); y += s + 5; };
+    const ld = function (l, v) { doc.fontSize(11).font(FB).fillColor('#1C1815').text(l + ': ', 50, y, { continued: true, width: W }); doc.font(F).fillColor('#333333').text(v || '—', { width: W }); y = doc.y + 4; };
+    const sep = function () { y += 6; doc.moveTo(50, y).lineTo(50 + W, y).strokeColor('#AAAAAA').lineWidth(0.5).stroke(); y += 10; };
+    const fila = function (t, imp, negrita) { doc.fontSize(11).font(negrita ? FB : F).fillColor('#1C1815').text(t, 50, y, { width: W - 100 }); doc.font(FB).text(euros(imp), 50 + W - 100, y, { width: 100, align: 'right' }); y = Math.max(doc.y, y + 14) + 2; };
+    doc.fontSize(18).font(FB).fillColor('#1C1815').text(cfg.razon_social || 'Traslados GC', 50, y, { width: W }); y += 24;
+    if (cfg.nif) lin('NIF: ' + cfg.nif, false, 10, '#555555');
+    if (cfg.direccion) lin(cfg.direccion, false, 10, '#555555');
+    if (cfg.codigo_postal || cfg.ciudad) lin([cfg.codigo_postal, cfg.ciudad].filter(Boolean).join(' '), false, 10, '#555555');
+    if (cfg.email || cfg.telefono) lin([cfg.email, cfg.telefono].filter(Boolean).join(' · '), false, 10, '#555555');
     sep();
-    doc.fontSize(20).font('Helvetica-Bold').fillColor('#C1502E').text('FACTURA DE COMISION',50,y,{align:'center',width:W});y+=30;
+    doc.fontSize(20).font(FB).fillColor('#C1502E').text('FACTURA DE COMISIÓN', 50, y, { align: 'center', width: W }); y += 30;
     sep();
-    ld('N Factura',numFactura); ld('Fecha',fechaHoy); sep();
-    doc.fontSize(12).font('Helvetica-Bold').fillColor('#555555').text('DESTINATARIO',50,y,{width:W});y+=18;
-    ld('Nombre',f.nombre_conductor||'—'); sep();
-    doc.fontSize(12).font('Helvetica-Bold').fillColor('#555555').text('CONCEPTO',50,y,{width:W});y+=18;
-    ld('Descripcion','Comision por intermediacion de traslado');
-    ld('Referencia reserva',f.numero_reserva||'—');
-    ld('Ruta',(f.origen||'—')+' a '+(f.destino||'—'));
-    ld('Fecha del servicio',fechaViaje);
+    ld('N.º Factura', fc.numero_factura); ld('Fecha', fechaLargaEs(ymdDeFecha(fc.fecha))); sep();
+    doc.fontSize(12).font(FB).fillColor('#555555').text('DESTINATARIO', 50, y, { width: W }); y += 18;
+    const d = fc.destinatario || {};
+    ld('Nombre', d.nombre); ld('NIF', d.nif);
+    ld('Dirección', [d.direccion, [d.cp, d.municipio].filter(Boolean).join(' ')].filter(Boolean).join(' · '));
     sep();
-    doc.fontSize(14).font('Helvetica-Bold').fillColor('#1C1815').text('IMPORTE: ',50,y,{continued:true,width:W});
-    doc.fillColor('#C1502E').text(comision.toFixed(2)+' EUR');y+=25;
+    doc.fontSize(12).font(FB).fillColor('#555555').text('CONCEPTO', 50, y, { width: W }); y += 18;
+    const viajes = fc.viajes || [];
+    if (fc.tipo === 'mensual') {
+      ld('Descripción', 'Comisión por intermediación de traslados');
+      ld('Periodo', nombreMes(fc.periodo));
+      ld('Viajes', String(viajes.length));
+      y += 4;
+      doc.fontSize(9).font(FB).fillColor('#555555');
+      doc.text('Fecha', 50, y, { width: 80 }); doc.text('Reserva', 130, y, { width: 80 }); doc.text('Ruta', 210, y, { width: W - 260 }); doc.text('Comisión', 50 + W - 70, y, { width: 70, align: 'right' });
+      y += 14;
+      viajes.forEach(function (v) {
+        if (y > doc.page.height - 160) { doc.addPage(); y = 50; }
+        const y0 = y;
+        doc.fontSize(9).font(F).fillColor('#1C1815');
+        doc.text(v.fecha ? v.fecha.slice(8, 10) + '/' + v.fecha.slice(5, 7) + '/' + v.fecha.slice(0, 4) : '—', 50, y0, { width: 80 });
+        doc.text(v.numero_reserva || '—', 130, y0, { width: 80 });
+        doc.text((v.origen || '—') + ' → ' + (v.destino || '—'), 210, y0, { width: W - 270 });
+        const yR = doc.y;
+        doc.text(euros(v.importe), 50 + W - 70, y0, { width: 70, align: 'right' });
+        y = Math.max(yR, y0 + 12) + 3;
+      });
+    } else {
+      const v = viajes[0] || {};
+      ld('Descripción', 'Comisión por intermediación de traslado');
+      ld('Referencia reserva', v.numero_reserva);
+      ld('Ruta', (v.origen || '—') + ' a ' + (v.destino || '—'));
+      ld('Fecha del servicio', fechaLargaEs(v.fecha));
+    }
     sep();
-    lin('Gracias por trabajar con nosotros.',false,10,'#555555');
+    const a = fc.acuerdo || {};
+    const ig = a.igic || {};
+    if (ig.exento) {
+      fila('Exento de IGIC', parseFloat(fc.base));
+      if (ig.frase) { doc.fontSize(9).font(F).fillColor('#555555').text(ig.frase, 50, y, { width: W }); y = doc.y + 4; }
+    } else {
+      const tipoTxt = 'IGIC ' + (ig.nombre || '') + ' (' + String(ig.pct).replace('.', ',') + ' %)';
+      fila('Base imponible ' + tipoTxt, parseFloat(fc.base));
+      fila('Cuota ' + tipoTxt, parseFloat(fc.cuota));
+    }
+    sep();
+    doc.fontSize(14).font(FB).fillColor('#1C1815').text('TOTAL:', 50, y, { width: W - 120 });
+    doc.text(euros(parseFloat(fc.importe)), 50 + W - 120, y, { width: 120, align: 'right' }); y += 25;
+    sep();
+    lin('Gracias por trabajar con nosotros.', false, 10, '#555555');
     doc.end();
   });
-  // Guardar en BD
-  await pool.query(
-    `INSERT INTO contab_facturas_comision (numero_factura, factura_id, conductor_id, nombre_conductor, email_conductor, telefono_conductor, reserva_pnr, origen, destino, fecha_viaje, importe, pdf, enviada_email)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,FALSE)`,
-    [numFactura, f.id, f.conductor_id||null, f.nombre_conductor||null, f.email_conductor||null, f.telefono_conductor||null, f.numero_reserva||null, f.origen||null, f.destino||null, f.fecha_viaje||null, comision, pdfBuffer]
-  );
-  // Obtener plantilla
-  var _pfc = await obtenerPlantilla('chofer_factura_comision', {
-    nombre_chofer: f.nombre_conductor || '',
-    numero_factura: numFactura,
-    numero_reserva: f.numero_reserva || '—',
-    origen: f.origen || '—',
-    destino: f.destino || '—',
-    fecha: fechaViaje,
-    importe: comision.toFixed(2)
-  });
-  // Email al conductor
-  if (f.email_conductor) {
+}
+
+// Envía una factura de comisión al chofer: email con el PDF y WhatsApp con el enlace
+async function enviarFacturaComision(fcId) {
+  const fc = (await pool.query('SELECT * FROM contab_facturas_comision WHERE id=$1', [fcId])).rows[0];
+  if (!fc || !fc.pdf) return { ok: false, error: 'Esta factura no tiene PDF.' };
+  const v0 = (fc.viajes && fc.viajes[0]) || {};
+  const mensual = fc.tipo === 'mensual';
+  const _pfc = mensual
+    ? await obtenerPlantilla('chofer_factura_comision_mensual', { nombre_chofer: fc.nombre_conductor || '', numero_factura: fc.numero_factura, mes: nombreMes(fc.periodo), num_viajes: String((fc.viajes || []).length), importe: parseFloat(fc.importe).toFixed(2) })
+    : await obtenerPlantilla('chofer_factura_comision', { nombre_chofer: fc.nombre_conductor || '', numero_factura: fc.numero_factura, numero_reserva: fc.reserva_pnr || v0.numero_reserva || '—', origen: fc.origen || '—', destino: fc.destino || '—', fecha: fechaLargaEs(ymdDeFecha(fc.fecha_viaje)), importe: parseFloat(fc.importe).toFixed(2) });
+  const nombreDoc = 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf';
+  let enviado = false;
+  if (fc.email_conductor) {
     try {
       await enviarEmailConAdjunto({
-        to: f.email_conductor,
-        subject: (_pfc && _pfc.asunto) || ('Factura de comision ' + numFactura + ' — Reserva ' + f.numero_reserva),
-        html: plantillaEmail((_pfc && _pfc.email) || ('<p>Adjuntamos la factura de comision <strong>' + numFactura + '</strong>.</p>')),
-        adjunto: { filename: 'factura-comision-' + archivoNum(numFactura) + '.pdf', content: pdfBuffer }
+        to: fc.email_conductor,
+        subject: (_pfc && _pfc.asunto) || ('Factura de comisión ' + fc.numero_factura),
+        html: plantillaEmail((_pfc && _pfc.email) || ('<p>Hola, <strong>' + (fc.nombre_conductor || '') + '</strong>.</p><p>Adjuntamos la factura de comisión <strong>' + fc.numero_factura + '</strong>' + (mensual ? ' de ' + nombreMes(fc.periodo) : '') + '.</p><p>Gracias por tu colaboración.<br><strong>El equipo de Traslados GC</strong></p>')),
+        adjunto: { filename: nombreDoc, content: fc.pdf }
       });
-      await pool.query('UPDATE contab_facturas_comision SET enviada_email=TRUE WHERE numero_factura=$1', [numFactura]);
-    } catch(e) { console.warn('Email factura conductor:', e.message); }
+      await pool.query('UPDATE contab_facturas_comision SET enviada_email=TRUE WHERE id=$1', [fc.id]);
+      enviado = true;
+    } catch (e) { console.warn('Email factura de comisión:', e.message); }
   }
-  // WhatsApp al conductor con PDF adjunto
-  if (f.telefono_conductor) {
+  if (fc.telefono_conductor) {
     try {
-      var nombreDocFC = 'factura-comision-' + archivoNum(numFactura) + '.pdf';
-      var firmaFC = firmarFacturaComision(numFactura);
-      var urlDocFC = BASE_URL + '/factura-comision-descarga/' + encodeURIComponent(numFactura) + '/' + firmaFC + '/' + nombreDocFC;
-      var textoWaFC = (_pfc && _pfc.whatsapp) || ('Hola ' + (f.nombre_conductor || '') + ', adjuntamos la factura de comision ' + numFactura + ' por el traslado ' + (f.numero_reserva || '—') + '. Gracias por tu colaboracion. El equipo de Traslados GC');
-      await pool.query(
-        'INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1,$2,$3,$4)',
-        [f.telefono_conductor, textoWaFC, urlDocFC, nombreDocFC]
-      );
-    } catch(e) { console.warn('WA factura conductor:', e.message); }
+      const urlDoc = BASE_URL + '/factura-comision-descarga/' + encodeURIComponent(fc.numero_factura) + '/' + firmarFacturaComision(fc.numero_factura) + '/' + nombreDoc;
+      const texto = (_pfc && _pfc.whatsapp) || ('Hola, ' + (fc.nombre_conductor || '') + '. Te enviamos la factura de comisión ' + fc.numero_factura + (mensual ? ' de ' + nombreMes(fc.periodo) : '') + '. Gracias por tu colaboración. El equipo de Traslados GC');
+      await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1,$2,$3,$4)', [fc.telefono_conductor, texto, urlDoc, nombreDoc]);
+    } catch (e) { console.warn('WhatsApp factura de comisión:', e.message); }
   }
-  res.json({ ok: true, numero_factura: numFactura, importe: comision });
+  return { ok: true, email: enviado ? fc.email_conductor : null };
+}
+
+// Crea (dentro de una transacción) una factura de comisión con sus viajes, y devuelve su id
+async function crearFacturaComision(client, datos) {
+  const numero = await siguienteNumeroSerie('comision');
+  const v0 = datos.viajes[0] || {};
+  const fila = {
+    numero_factura: numero, fecha: ymdCanarias(new Date()), tipo: datos.tipo, periodo: datos.periodo || null,
+    destinatario: datos.destinatario, acuerdo: datos.acuerdo, viajes: datos.viajes, base: datos.calc.base, cuota: datos.calc.cuota, importe: datos.calc.total
+  };
+  fila.pdf = await generarPdfComision(fila);
+  const id = (await client.query(
+    `INSERT INTO contab_facturas_comision (numero_factura, fecha, factura_id, conductor_id, nombre_conductor, email_conductor, telefono_conductor,
+        reserva_pnr, origen, destino, fecha_viaje, importe, pdf, enviada_email, tipo, periodo, destinatario, acuerdo, viajes, base, cuota)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,FALSE,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,$19,$20) RETURNING id`,
+    [numero, fila.fecha, datos.factura_id || null, datos.conductor_id, datos.destinatario.nombre, datos.destinatario.email || null, datos.destinatario.telefono || null,
+     datos.tipo === 'mensual' ? null : v0.numero_reserva, datos.tipo === 'mensual' ? null : v0.origen, datos.tipo === 'mensual' ? null : v0.destino,
+     datos.tipo === 'mensual' ? null : v0.fecha, fila.importe, fila.pdf, datos.tipo, fila.periodo,
+     JSON.stringify(fila.destinatario), JSON.stringify(fila.acuerdo), JSON.stringify(fila.viajes), fila.base, fila.cuota])).rows[0].id;
+  for (const v of datos.viajes) {
+    await client.query('INSERT INTO comision_viajes (reserva_id, factura_comision_id, importe) VALUES ($1,$2,$3)', [v.reserva_id, id, v.importe]);
+  }
+  return { id: id, numero: numero, total: fila.importe };
+}
+
+// POST generar y enviar la factura de comisión POR VIAJE (botón «Factura al conductor» de «💰 Comisiones»)
+app.post('/admin/contabilidad/comisiones/:id/factura-conductor', requireAdmin, asyncHandler(async function(req, res) {
+  const f = (await pool.query(
+    `SELECT f.*, r.id AS reserva_id, r.numero_reserva, r.origen, r.destino, r.fecha AS fecha_viaje, r.estado AS estado_reserva,
+            COALESCE(c.conductor_id, r.conductor_id) AS conductor_id
+       FROM facturas f JOIN reservas r ON r.id = f.reserva_id LEFT JOIN cierres_servicio c ON c.reserva_id = r.id
+      WHERE f.id = $1`, [req.params.id])).rows[0];
+  if (!f) return res.status(404).json({ error: 'Factura no encontrada.' });
+  // Si el viaje ya está en una factura de comisión, se reenvía esa (no se hace otra)
+  const ya = (await pool.query('SELECT fc.id, fc.numero_factura, fc.tipo, fc.periodo FROM comision_viajes cv JOIN contab_facturas_comision fc ON fc.id = cv.factura_comision_id WHERE cv.reserva_id=$1', [f.reserva_id])).rows[0];
+  if (ya) {
+    if (ya.tipo === 'mensual') return res.json({ ok: false, error: 'Este viaje ya va en la factura mensual ' + ya.numero_factura + ' (' + nombreMes(ya.periodo) + ').' });
+    const env = await enviarFacturaComision(ya.id);
+    return res.json({ ok: true, numero_factura: ya.numero_factura, reenviada: true, email: env.email });
+  }
+  if (!f.conductor_id) return res.json({ ok: false, error: 'Este viaje no tiene chofer.' });
+  if (COALESCE_tipo(f) !== 'factura' || f.anulada_por_id) return res.json({ ok: false, error: 'Usa la factura vigente del viaje.' });
+  const a = await acuerdoComisionChofer(f.conductor_id);
+  if (a.factura_modo === 'mensual') return res.json({ ok: false, error: 'Este chofer tiene factura MENSUAL: este viaje irá en su factura de comisión de ' + nombreMes(String(ymdDeFecha(f.fecha_viaje)).slice(0, 7)) + '.' });
+  const co = (await pool.query('SELECT id, nombre, documento, direccion, cp, municipio, email, telefono FROM conductores WHERE id=$1', [f.conductor_id])).rows[0];
+  if (!co) return res.json({ ok: false, error: 'Chofer no encontrado.' });
+  const faltan = ['documento', 'direccion', 'cp', 'municipio'].filter(function (k) { return !co[k]; });
+  if (faltan.length) return res.json({ ok: false, error: 'Faltan datos en la ficha de ' + co.nombre + ' (Documento, Dirección, Código postal y Municipio): complétalos antes de hacer su factura.' });
+  const importe = redondear2(f.comision_importe !== null && f.comision_importe !== undefined ? parseFloat(f.comision_importe) : a.importe);
+  if (!(importe > 0)) return res.json({ ok: false, error: 'La comisión de este viaje es 0. Pon el importe en la regla general o en el acuerdo del chofer.' });
+  const calc = calcularComision(importe, a);
+  if (calc.error) return res.json({ ok: false, error: calc.error });
+  const client = await pool.connect();
+  let hecha;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM reservas WHERE id=$1 FOR UPDATE', [f.reserva_id]);
+    if ((await client.query('SELECT 1 FROM comision_viajes WHERE reserva_id=$1', [f.reserva_id])).rows.length) { await client.query('ROLLBACK'); return res.json({ ok: false, error: 'Este viaje ya tiene factura de comisión.' }); }
+    hecha = await crearFacturaComision(client, { tipo: 'viaje', factura_id: f.id, conductor_id: co.id, destinatario: destinatarioComision(co), acuerdo: a, calc: calc,
+      viajes: [{ reserva_id: f.reserva_id, numero_reserva: f.numero_reserva, fecha: ymdDeFecha(f.fecha_viaje), origen: f.origen, destino: f.destino, importe: importe }] });
+    await client.query('COMMIT');
+  } catch (e) { try { await client.query('ROLLBACK'); } catch (e2) {} throw e; } finally { client.release(); }
+  const env = await enviarFacturaComision(hecha.id);
+  res.json({ ok: true, numero_factura: hecha.numero, importe: hecha.total, email: env.email });
+}));
+function COALESCE_tipo(f) { return f.tipo || 'factura'; }
+
+// «📅 Facturas mensuales de comisión por emitir»: lista de un mes ya terminado (por defecto, el anterior)
+app.get('/admin/contabilidad/comisiones-mensuales', requireAdmin, asyncHandler(async function(req, res) {
+  const actual = mesCanarias(0);
+  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : mesCanarias(-1);
+  if (mes >= actual) return res.json({ mes: mes, nombre_mes: nombreMes(mes), lista: [], aviso: 'El mes de ' + nombreMes(mes) + ' aún no ha terminado: su factura mensual se emite a partir del día 1 del mes siguiente.' });
+  res.json({ mes: mes, nombre_mes: nombreMes(mes), lista: await leerComisionesMensuales(mes) });
+}));
+
+// Señal del menú: choferes con factura mensual del mes pasado aún por emitir
+app.get('/admin/contabilidad/comisiones-mensuales/cuenta', requireAdmin, asyncHandler(async function(req, res) {
+  const mes = mesCanarias(-1);
+  res.json({ n: (await leerComisionesMensuales(mes)).length, mes: mes, nombre_mes: nombreMes(mes), dia: parseInt(ymdCanarias(new Date()).slice(8, 10), 10) });
+}));
+
+// «✅ Emitir»: la factura mensual de un chofer
+app.post('/admin/contabilidad/comisiones-mensuales/emitir', requireAdmin, asyncHandler(async function(req, res) {
+  const mes = String((req.body && req.body.mes) || '');
+  const conductorId = parseInt(req.body && req.body.conductor_id, 10);
+  if (!/^\d{4}-\d{2}$/.test(mes) || !conductorId) return res.status(400).json({ error: 'Faltan el mes o el chofer.' });
+  if (mes >= mesCanarias(0)) return res.status(400).json({ error: 'El mes aún no ha terminado.' });
+  const client = await pool.connect();
+  let hecha, dato;
+  try {
+    await client.query('BEGIN');
+    // Una sola a la vez por chofer: si se pulsa dos veces, la segunda ya no encuentra viajes
+    await client.query('SELECT 1 FROM conductores WHERE id=$1 FOR UPDATE', [conductorId]);
+    dato = (await leerComisionesMensualesCon(client, mes)).find(function (x) { return x.conductor_id === conductorId; });
+    if (!dato) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Este chofer no tiene viajes de ' + nombreMes(mes) + ' por facturar.' }); }
+    if (dato.error) { await client.query('ROLLBACK'); return res.status(400).json({ error: dato.error }); }
+    if (!(dato.total > 0)) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'La comisión del mes es 0: revisa el importe.' }); }
+    const co = (await client.query('SELECT id, nombre, documento, direccion, cp, municipio, email, telefono FROM conductores WHERE id=$1', [conductorId])).rows[0];
+    hecha = await crearFacturaComision(client, { tipo: 'mensual', periodo: mes, conductor_id: conductorId, destinatario: destinatarioComision(co), acuerdo: dato.acuerdo,
+      calc: { base: dato.base, cuota: dato.cuota, total: dato.total }, viajes: dato.viajes });
+    await client.query('COMMIT');
+  } catch (e) { try { await client.query('ROLLBACK'); } catch (e2) {} throw e; } finally { client.release(); }
+  const env = await enviarFacturaComision(hecha.id);
+  res.json({ ok: true, numero_factura: hecha.numero, total: hecha.total, viajes: dato.viajes.length, email: env.email });
+}));
+// La misma lista, leída dentro de la transacción
+async function leerComisionesMensualesCon(client, mes) {
+  const viajes = await viajesComisionPendientes(mes, null, client);
+  const ids = Array.from(new Set(viajes.map(function (v) { return v.conductor_id; })));
+  const lista = [];
+  for (const id of ids) {
+    const a = await acuerdoComisionChofer(id, client);
+    if (a.factura_modo !== 'mensual') continue;
+    const co = (await client.query('SELECT documento, direccion, cp, municipio FROM conductores WHERE id=$1', [id])).rows[0] || {};
+    const lineas = viajes.filter(function (v) { return v.conductor_id === id; }).map(function (v) {
+      return { reserva_id: v.reserva_id, numero_reserva: v.numero_reserva, fecha: ymdDeFecha(v.fecha), origen: v.origen, destino: v.destino,
+        importe: redondear2(v.comision_importe !== null && v.comision_importe !== undefined ? parseFloat(v.comision_importe) : a.importe) };
+    });
+    const calc = calcularComision(lineas.reduce(function (t, l) { return t + l.importe; }, 0), a);
+    const faltan = ['documento', 'direccion', 'cp', 'municipio'].some(function (k) { return !co[k]; });
+    lista.push({ conductor_id: id, acuerdo: a, viajes: lineas, base: calc.base, cuota: calc.cuota, total: calc.total,
+      error: calc.error || (faltan ? 'Faltan datos en la ficha del chofer (Documento, Dirección, Código postal y Municipio).' : null) });
+  }
+  return lista;
+}
+
+// Ficha del chofer: «💶 Comisión de este chofer»
+app.get('/admin/conductores/:id/comision', requireAdmin, asyncHandler(async function(req, res) {
+  const ch = (await pool.query('SELECT comision_personal, comision_importe, comision_igic_modo, comision_igic_tipo_id, comision_factura_modo FROM conductores WHERE id=$1', [req.params.id])).rows[0];
+  if (!ch) return res.status(404).json({ error: 'Chofer no encontrado.' });
+  const general = await acuerdoComisionChofer(null);
+  res.json({ personal: !!ch.comision_personal, importe: ch.comision_importe === null ? null : parseFloat(ch.comision_importe), igic_modo: ch.comision_igic_modo || general.igic_modo,
+    igic_tipo_id: ch.comision_igic_tipo_id || general.tipo_id, factura_modo: ch.comision_factura_modo || general.factura_modo,
+    general: { importe: general.importe, igic_modo: general.igic_modo, tipo_id: general.tipo_id, factura_modo: general.factura_modo, resumen: resumenAcuerdo(general) },
+    tipos_igic: (await pool.query('SELECT id, nombre, porcentaje, exento FROM tipos_igic ORDER BY orden, id')).rows });
+}));
+app.post('/admin/conductores/:id/comision', requireAdmin, asyncHandler(async function(req, res) {
+  const b = req.body || {};
+  if (!b.personal) {
+    await pool.query('UPDATE conductores SET comision_personal=FALSE WHERE id=$1', [req.params.id]);
+    return res.json({ ok: true });
+  }
+  const imp = String(b.importe === undefined || b.importe === null ? '' : b.importe).replace(',', '.').trim();
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(imp) || !(parseFloat(imp) > 0)) return res.json({ ok: false, error: 'Comisión por viaje: escribe un importe (por ejemplo 4,00).' });
+  const t = (await pool.query('SELECT id, porcentaje, exento FROM tipos_igic WHERE id=$1', [parseInt(b.igic_tipo_id, 10) || 0])).rows[0];
+  if (!t) return res.json({ ok: false, error: 'Elige el IGIC de la comisión.' });
+  if (!t.exento && t.porcentaje === null) return res.json({ ok: false, error: 'Ese tipo de IGIC no tiene %.' });
+  await pool.query('UPDATE conductores SET comision_personal=TRUE, comision_importe=$1, comision_igic_modo=$2, comision_igic_tipo_id=$3, comision_factura_modo=$4 WHERE id=$5',
+    [parseFloat(imp), b.igic_modo === 'aparte' ? 'aparte' : 'incluido', t.id, b.factura_modo === 'por_viaje' ? 'por_viaje' : 'mensual', req.params.id]);
+  res.json({ ok: true });
 }));
 
 // GET PDF factura comision (para enlace WhatsApp)
@@ -24121,53 +24416,18 @@ app.get('/admin/contabilidad/factura-comision-pdf/:numero', asyncHandler(async f
 
 // POST reenviar factura de comision al conductor (email + WhatsApp)
 app.post('/admin/contabilidad/facturas-comision/:id/reenviar-conductor', requireAdmin, asyncHandler(async function(req, res) {
-  var fcQ = await pool.query('SELECT * FROM contab_facturas_comision WHERE id=$1 LIMIT 1', [req.params.id]);
-  if (!fcQ.rows.length) return res.status(404).json({ error: 'Factura no encontrada.' });
-  var fc = fcQ.rows[0];
-  if (!fc.pdf) return res.json({ ok: false, error: 'Esta factura no tiene PDF generado.' });
-  var fechaViaje = fc.fecha_viaje ? new Date(fc.fecha_viaje).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
-  var _pfc = await obtenerPlantilla('chofer_factura_comision', {
-    nombre_chofer: fc.nombre_conductor || '',
-    numero_factura: fc.numero_factura,
-    numero_reserva: fc.reserva_pnr || '—',
-    origen: fc.origen || '—',
-    destino: fc.destino || '—',
-    fecha: fechaViaje,
-    importe: parseFloat(fc.importe).toFixed(2)
-  });
-  // Email al conductor
-  if (fc.email_conductor) {
-    try {
-      await enviarEmailConAdjunto({
-        to: fc.email_conductor,
-        subject: (_pfc && _pfc.asunto) || ('Factura de comision ' + fc.numero_factura),
-        html: plantillaEmail((_pfc && _pfc.email) || ('<p>Adjuntamos la factura de comision <strong>' + fc.numero_factura + '</strong>.</p>')),
-        adjunto: { filename: 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf', content: fc.pdf }
-      });
-      await pool.query('UPDATE contab_facturas_comision SET enviada_email=TRUE WHERE id=$1', [fc.id]);
-    } catch(e) { console.warn('Email reenvio factura conductor:', e.message); }
-  }
-  // WhatsApp al conductor con PDF
-  if (fc.telefono_conductor) {
-    try {
-      var nombreDocFC = 'factura-comision-' + archivoNum(fc.numero_factura) + '.pdf';
-      var firmaFC = firmarFacturaComision(fc.numero_factura);
-      var urlDocFC = BASE_URL + '/factura-comision-descarga/' + encodeURIComponent(fc.numero_factura) + '/' + firmaFC + '/' + nombreDocFC;
-      var textoWaFC = (_pfc && _pfc.whatsapp) || ('Hola ' + (fc.nombre_conductor || '') + ', te hemos enviado por email la factura de comision ' + fc.numero_factura + '. Gracias por tu colaboracion. El equipo de Traslados GC');
-      await pool.query(
-        'INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1,$2,$3,$4)',
-        [fc.telefono_conductor, textoWaFC, urlDocFC, nombreDocFC]
-      );
-    } catch(e) { console.warn('WA reenvio factura conductor:', e.message); }
-  }
+  // (13/12/2026) El mismo envío que al hacerla (por viaje o mensual)
+  const r = await enviarFacturaComision(parseInt(req.params.id, 10));
+  if (!r.ok) return res.json({ ok: false, error: r.error });
   res.json({ ok: true });
 }));
 
 // GET listado facturas de comision
 app.get('/admin/contabilidad/facturas-comision', requireAdmin, asyncHandler(async function(req, res) {
   var rows = await pool.query(
-    'SELECT id, numero_factura, fecha, nombre_conductor, reserva_pnr, origen, destino, importe, enviada_email, created_at FROM contab_facturas_comision ORDER BY created_at DESC'
+    "SELECT id, numero_factura, fecha, nombre_conductor, reserva_pnr, origen, destino, importe, enviada_email, created_at, COALESCE(tipo, 'viaje') AS tipo, periodo, jsonb_array_length(COALESCE(viajes, '[]'::jsonb)) AS num_viajes FROM contab_facturas_comision ORDER BY created_at DESC, id DESC"
   );
+  rows.rows.forEach(function (r) { if (r.periodo) r.nombre_mes = nombreMes(r.periodo); });
   res.json({ facturas: rows.rows });
 }));
 
@@ -24482,6 +24742,9 @@ async function idsTiposIgicEnUso(db) {
   var enUso = {};
   var cfg = (await db.query('SELECT igic_traslado_id, igic_comision_tipo_id FROM contab_config_fiscal WHERE id=1')).rows[0] || {};
   if (cfg.igic_comision_tipo_id) enUso[cfg.igic_comision_tipo_id] = 'es el IGIC de las comisiones';
+  // (13/12/2026) El IGIC del acuerdo personal de algún chofer
+  var chq = await db.query('SELECT comision_igic_tipo_id AS id, MIN(nombre) AS nombre FROM conductores WHERE comision_personal = TRUE AND comision_igic_tipo_id IS NOT NULL GROUP BY comision_igic_tipo_id');
+  chq.rows.forEach(function(c) { if (!enUso[c.id]) enUso[c.id] = 'lo usa el acuerdo de comisión de ' + c.nombre; });
   if (cfg.igic_traslado_id) enUso[cfg.igic_traslado_id] = 'es el IGIC del traslado';
   var ex = await db.query('SELECT igic_tipo_id, MIN(nombre) AS nombre FROM extras WHERE igic_tipo_id IS NOT NULL GROUP BY igic_tipo_id');
   ex.rows.forEach(function(e) { if (!enUso[e.igic_tipo_id]) enUso[e.igic_tipo_id] = 'lo usa el extra «' + e.nombre + '»'; });
@@ -24562,6 +24825,32 @@ async function initSeriesEIgic() {
     ALTER TABLE facturas ADD COLUMN IF NOT EXISTS anulada_por_id INT;
     ALTER TABLE facturas ADD COLUMN IF NOT EXISTS motivo TEXT;
   `);
+  // (13/12/2026) Paso 6: comisión al chofer (regla general, acuerdo personal, factura por viaje o mensual)
+  await pool.query(`
+    ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS comision_igic_modo TEXT NOT NULL DEFAULT 'incluido';
+    ALTER TABLE contab_config_fiscal ADD COLUMN IF NOT EXISTS comision_factura_modo TEXT NOT NULL DEFAULT 'mensual';
+    ALTER TABLE conductores ADD COLUMN IF NOT EXISTS comision_personal BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE conductores ADD COLUMN IF NOT EXISTS comision_importe NUMERIC(10,2);
+    ALTER TABLE conductores ADD COLUMN IF NOT EXISTS comision_igic_modo TEXT;
+    ALTER TABLE conductores ADD COLUMN IF NOT EXISTS comision_igic_tipo_id INT;
+    ALTER TABLE conductores ADD COLUMN IF NOT EXISTS comision_factura_modo TEXT;
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'viaje';
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS periodo TEXT;
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS destinatario JSONB;
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS acuerdo JSONB;
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS viajes JSONB;
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS base NUMERIC(10,2);
+    ALTER TABLE contab_facturas_comision ADD COLUMN IF NOT EXISTS cuota NUMERIC(10,2);
+    CREATE TABLE IF NOT EXISTS comision_viajes (
+      reserva_id INT PRIMARY KEY,
+      factura_comision_id INT NOT NULL,
+      importe NUMERIC(10,2) NOT NULL
+    );
+  `);
+  // Las comisiones por viaje hechas antes: su viaje queda marcado como ya facturado
+  await pool.query(`INSERT INTO comision_viajes (reserva_id, factura_comision_id, importe)
+    SELECT DISTINCT ON (f.reserva_id) f.reserva_id, fc.id, fc.importe FROM contab_facturas_comision fc JOIN facturas f ON f.id = fc.factura_id
+    ORDER BY f.reserva_id, fc.id ON CONFLICT (reserva_id) DO NOTHING`);
   // Un extra sin IGIC elegido lleva el del traslado (por defecto, General)
   await pool.query('UPDATE extras SET igic_tipo_id = (SELECT igic_traslado_id FROM contab_config_fiscal WHERE id=1) WHERE igic_tipo_id IS NULL');
   // Series de partida: siguen el número real de hoy
@@ -24620,6 +24909,12 @@ app.post('/admin/contabilidad/config-fiscal', requireAdmin, asyncHandler(async f
   }
   var tipoTraslado = tipos.find(function(t) { return t.key === b.igic_traslado_key; });
   if (!tipoTraslado) return res.json({ ok: false, error: 'Elige el IGIC del traslado.' });
+  // (13/12/2026) Comisión: IGIC de la comisión, IGIC incluido o aparte, factura mensual o por viaje
+  var tipoComision = tipos.find(function(t) { return t.key === b.igic_comision_key; });
+  if (b.igic_comision_key !== undefined && !tipoComision) return res.json({ ok: false, error: 'Elige el IGIC de la comisión.' });
+  if (tipoComision && !tipoComision.exento && tipoComision.porcentaje === null) return res.json({ ok: false, error: 'El IGIC de la comisión tiene que tener un % (o estar marcado como exento).' });
+  var comDef = String(b.comision_por_defecto === undefined || b.comision_por_defecto === null ? '0' : b.comision_por_defecto).replace(',', '.').trim();
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(comDef || '0')) return res.json({ ok: false, error: 'La comisión por defecto no es un importe válido (por ejemplo 5,00).' });
   if (!tipoTraslado.exento && tipoTraslado.porcentaje === null) return res.json({ ok: false, error: 'El IGIC del traslado tiene que tener un % (o estar marcado como exento).' });
 
   // ── Comprobaciones de las series ──
@@ -24658,6 +24953,10 @@ app.post('/admin/contabilidad/config-fiscal', requireAdmin, asyncHandler(async f
       }
     }
     await client.query('UPDATE contab_config_fiscal SET igic_traslado_id=$1, igic_modelo=$2 WHERE id=1', [mapa[b.igic_traslado_key], b.igic_modelo === 'por_extra' ? 'por_extra' : 'uno']);
+    if (tipoComision) {
+      await client.query('UPDATE contab_config_fiscal SET igic_comision_tipo_id=$1, comision_igic_modo=$2, comision_factura_modo=$3 WHERE id=1',
+        [mapa[b.igic_comision_key], b.comision_igic_modo === 'aparte' ? 'aparte' : 'incluido', b.comision_factura_modo === 'por_viaje' ? 'por_viaje' : 'mensual']);
+    }
     var idsFinales = Object.keys(mapa).map(function(k2) { return mapa[k2]; });
     var aBorrar = existentes.filter(function(e) { return idsFinales.indexOf(e.id) === -1; }).map(function(e) { return e.id; });
     if (aBorrar.length) {
