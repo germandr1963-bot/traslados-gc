@@ -220,7 +220,7 @@ table.tabla-precios input {
       <button class="item-menu" data-seccion="calculador">Calculador</button>
       <button class="item-menu" data-seccion="configuracion">No-Show</button>
       <button class="item-menu" data-seccion="contacto">Contacto</button>
-      <button class="item-menu" data-seccion="facturacion">Facturación</button>
+      <button class="item-menu" data-seccion="facturacion">Facturación <span id="badge-por-emitir" title="Facturas por emitir" style="display:none;background:#c0392b;color:#fff;border-radius:10px;padding:1px 7px;font-size:0.72rem;margin-left:4px;">0</span></button>
       <button class="item-menu" data-seccion="whatsapp">WhatsApp <span id="badge-wa-parado" style="display:none;background:#c0392b;color:#fff;border-radius:10px;padding:1px 7px;font-size:0.72rem;margin-left:4px;">parado</span></button>
       <button class="item-menu" data-seccion="extras">Extras</button>
       <button class="item-menu" data-seccion="cotizaciones">Cotizaciones <span id="badge-cotiz" style="display:none;background:#e07b5a;color:#fff;border-radius:10px;padding:1px 7px;font-size:0.72rem;margin-left:4px;">0</span></button>
@@ -1441,6 +1441,14 @@ table.tabla-precios input {
         <div id="aviso-facturacion" style="display:none;margin-top:0.75rem;font-size:0.85rem;"></div>
       </div>
 
+      <!-- (10/12/2026) Viajes terminados que aún no tienen factura: se revisan y se emiten aquí -->
+      <div class="tarjeta" style="margin-bottom:20px;">
+        <h2 style="font-size:1rem;margin:0 0 4px 0;">🧾 Facturas por emitir</h2>
+        <p style="font-size:12px;color:var(--texto-muted);margin:0 0 12px;">Viajes terminados que aún no tienen factura. Revisa lo que puso el chofer, añade lo que falte y emite. Hasta que pulses «✅ Emitir factura» no hay número ni se envía nada.</p>
+        <div id="lista-por-emitir" style="overflow-x:auto;"><p style="color:var(--texto-muted);font-size:13px;">Cargando...</p></div>
+        <div id="aviso-por-emitir" style="display:none;margin-top:10px;font-size:0.85rem;"></div>
+      </div>
+
       <div class="tarjeta">
         <h2 style="font-size:1rem;margin:0 0 1rem 0;">📄 Facturas emitidas</h2>
         <div style="display:flex;gap:8px;margin-bottom:16px;align-items:center;">
@@ -1453,21 +1461,35 @@ table.tabla-precios input {
         </div>
       </div>
 
-      <!-- Modal: conceptos extra de factura -->
-      <div id="modal-conceptos-extra" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
-        <div style="background:#fff;border-radius:12px;padding:28px;max-width:520px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,0.2);max-height:80vh;overflow-y:auto;">
-          <h3 style="margin:0 0 4px;font-size:1rem;">+ Conceptos extra</h3>
-          <p id="modal-conceptos-titulo" style="font-size:12px;color:#888;margin:0 0 16px;"></p>
-          <div id="modal-conceptos-lista" style="margin-bottom:16px;"></div>
-          <div style="border-top:1px solid #eee;padding-top:14px;">
-            <p style="font-size:13px;font-weight:600;margin:0 0 8px;">Añadir concepto:</p>
-            <input type="text" id="concepto-descripcion" class="campo" placeholder="Descripción del concepto" style="margin-bottom:8px;">
-            <input type="number" id="concepto-importe" class="campo" placeholder="Importe (€)" step="0.01" min="0" style="margin-bottom:12px;">
-            <div style="display:flex;gap:8px;">
-              <button class="boton-primario" style="font-size:0.82rem;" onclick="guardarConceptoExtra()">+ Añadir</button>
-              <button class="boton-costa" style="font-size:0.82rem;" onclick="cerrarConceptosExtra()">Cerrar</button>
-            </div>
-            <div id="aviso-concepto" style="display:none;margin-top:10px;font-size:0.82rem;"></div>
+      <!-- (10/12/2026) Ventana «✏️ Revisar factura por emitir» -->
+      <div id="modal-revisar-factura" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;">
+        <div style="background:#fff;border-radius:12px;padding:24px;max-width:560px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,0.2);max-height:92vh;overflow-y:auto;box-sizing:border-box;">
+          <h3 style="margin:0 0 4px;font-size:1rem;">✏️ Revisar factura por emitir</h3>
+          <p id="rev-sub" style="font-size:12px;color:#888;margin:0 0 14px;"></p>
+          <div id="rev-destinatario" style="background:var(--gris-fondo);border:1px solid var(--gris-borde);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:14px;"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+            <label for="rev-taximetro" style="font-size:13px;">Traslado (taxímetro, lo puso el chofer)</label>
+            <input type="text" id="rev-taximetro" class="campo" inputmode="decimal" style="width:110px;text-align:right;" oninput="pintarTotalesRevision()">
+          </div>
+          <div id="rev-chofer-original" style="font-size:11px;color:#888;margin:-4px 0 8px;display:none;"></div>
+          <div id="rev-lineas"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;">
+            <select id="rev-anadir-extra" class="campo" style="display:none;max-width:260px;height:32px;font-size:12px;" onchange="anadirExtraRevision(this.value)"></select>
+            <button type="button" class="boton-costa" style="font-size:0.78rem;padding:4px 10px;" onclick="mostrarAnadirExtraRevision()">+ Añadir extra</button>
+            <button type="button" class="boton-secundario" style="font-size:0.78rem;padding:4px 10px;background:#6c757d;color:#fff;margin-top:0;" onclick="mostrarAnadirConceptoRevision()">+ Conceptos</button>
+          </div>
+          <div id="rev-nuevo-concepto" style="display:none;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0;">
+            <input type="text" id="rev-concepto-desc" class="campo" placeholder="Descripción del concepto" style="flex:1;min-width:160px;height:32px;font-size:12px;">
+            <input type="text" id="rev-concepto-imp" class="campo" inputmode="decimal" placeholder="Importe (€)" style="width:100px;height:32px;font-size:12px;">
+            <button type="button" class="boton-primario" style="font-size:0.78rem;padding:4px 10px;" onclick="anadirConceptoRevision()">+ Añadir</button>
+          </div>
+          <div id="rev-totales" style="border-top:1px solid #eee;margin-top:10px;padding-top:10px;font-size:13px;"></div>
+          <p id="rev-emails" style="font-size:12px;color:#888;margin:10px 0 0;"></p>
+          <div id="rev-aviso" style="display:none;margin-top:10px;font-size:0.85rem;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
+            <button type="button" class="boton-primario" id="rev-btn-emitir" onclick="emitirDesdeRevision()">✅ Emitir factura</button>
+            <button type="button" class="boton-costa" id="rev-btn-guardar" onclick="guardarRevision()">💾 Guardar sin emitir</button>
+            <button type="button" class="boton-costa" onclick="cerrarRevision()">Cerrar</button>
           </div>
         </div>
       </div>
@@ -1477,7 +1499,7 @@ table.tabla-precios input {
           <h3 style="margin:0 0 16px;font-size:1rem;">📧 Enviar factura al cliente</h3>
           <input type="hidden" id="modal-factura-id">
           <label class="etiqueta">Email destino</label>
-          <input type="email" id="modal-email-destino" class="campo" placeholder="email@cliente.com" style="margin-bottom:12px;">
+          <input type="email" multiple id="modal-email-destino" class="campo" placeholder="email@cliente.com" style="margin-bottom:12px;">
           <p style="font-size:12px;color:var(--texto-muted);margin:0 0 16px;">Déjalo vacío para enviar al email de la reserva.</p>
           <div style="display:flex;gap:8px;">
             <button class="boton-primario" style="font-size:0.82rem;" onclick="confirmarEnvioFactura()">📨 Enviar</button>
@@ -2154,7 +2176,7 @@ table.tabla-precios input {
           <div style="margin-bottom:12px;">
             <label class="etiqueta">IGIC de este extra (solo interno)</label>
             <select id="extra-igic" class="campo"></select>
-            <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Los tipos se configuran en &#128210; Contabilidad &#8594; &#9881; Configuraci&#243;n fiscal. Confirmar con gestor&#237;a.</p>
+            <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Los tipos se configuran en &#128210; Contabilidad &#8594; &#9881; Configuraci&#243;n fiscal. Solo se usa si all&#237; est&#225; elegido &#171;Cada extra con su IGIC&#187;. Confirmar con gestor&#237;a.</p>
           </div>
           <div style="margin-bottom:12px;">
             <label class="etiqueta">Nota para el chofer (opcional)</label>
@@ -2352,7 +2374,15 @@ table.tabla-precios input {
             <div style="grid-column:1/-1;">
               <label class="etiqueta">IGIC del traslado (lo que marca el tax&#237;metro)</label>
               <select id="fiscal-igic-traslado" class="campo"></select>
-              <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">El IGIC de cada extra se elige en Extras. Un tipo en uso no se puede borrar (&#128465;&#65039; gris). Confirmar con gestor&#237;a.</p>
+              <p style="font-size:11px;color:var(--texto-muted);margin:4px 0 0;">Un tipo en uso no se puede borrar (&#128465;&#65039; gris). Confirmar con gestor&#237;a.</p>
+            </div>
+            <!-- (13/12/2026) Cómo se aplica el IGIC en la factura: uno para todo o cada extra con el suyo -->
+            <div style="grid-column:1/-1;">
+              <label class="etiqueta">C&#243;mo se aplica el IGIC en la factura</label>
+              <div class="fiscal-caja" style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+                <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;"><input type="radio" name="fiscal-igic-modelo" value="uno" style="margin-top:3px;"> <span><strong>Un solo IGIC para todo</strong>: el traslado y los extras llevan el IGIC del traslado.</span></label>
+                <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;"><input type="radio" name="fiscal-igic-modelo" value="por_extra" style="margin-top:3px;"> <span><strong>Cada extra con su IGIC</strong>: el traslado lleva el IGIC del traslado y cada extra el de su ficha (Extras &#8594; &#9999;&#65039; Editar &#8594; &#171;IGIC de este extra&#187;). La factura desglosa cada tipo.</span></label>
+              </div>
             </div>
             <div style="grid-column:1/-1;">
               <label class="etiqueta">Tratamiento fiscal del dep&#243;sito no-show</label>
@@ -2399,6 +2429,7 @@ function mostrarAdmin() {
   cargarCategorias();
   cargarConductores();
   cargarAltaChoferesAdmin(); // (19/11/2026) imagen de «Alta choferes» y pre-registros
+  cargarBadgePorEmitir(); // (10/12/2026) señal roja de «Facturas por emitir» en Facturación
   if (!window._intervaloPrerregistro) window._intervaloPrerregistro = setInterval(cargarPrerregistrosAdmin, 60000); // señal de pre-registros nuevos
   cargarPreciosGrid();
   // Badge de cotizaciones pendientes
@@ -10153,8 +10184,218 @@ function cargarFacturacion() {
       document.getElementById('fact-ciudad').value = f.ciudad || '';
       document.getElementById('fact-email').value = f.email || '';
       document.getElementById('fact-telefono').value = f.telefono || '';
+      cargarPorEmitir();
       cargarFacturas();
     });
+}
+
+// ─── (10/12/2026) «🧾 Facturas por emitir» ─────────────────────────────────────
+var _porEmitir = [];
+var _extrasDisponibles = [];
+var _rev = null; // copia de la factura que se está revisando
+function escFac(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function eurFac(n) { return (Math.round(n * 100) / 100).toFixed(2).replace('.', ',') + ' €'; }
+function numFac(txt) { var v = String(txt == null ? '' : txt).trim().replace(/\s/g, '').replace(',', '.'); return /^\d{1,5}(\.\d{1,2})?$/.test(v) ? parseFloat(v) : NaN; }
+function fechaCortaFac(f) { return f ? new Date(f).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'; }
+function nombreDestFac(d) { return d.tipo === 'empresa' ? d.razon_social : d.nombre; }
+function textoPlazoFac(p) {
+  if (p.quedan > 1) return '<span style="color:#b9770e;font-weight:600;">Quedan ' + p.quedan + ' días hábiles</span>';
+  if (p.quedan === 1) return '<span style="color:#b9770e;font-weight:600;">Queda 1 día hábil</span>';
+  if (p.quedan === 0) return '<span style="color:var(--rojo-error);font-weight:700;">Vence hoy</span>';
+  return '<span style="color:var(--rojo-error);font-weight:700;">Vencida (' + (-p.quedan) + (p.quedan === -1 ? ' día hábil' : ' días hábiles') + ')</span>';
+}
+function textoExtraFac(x) {
+  var origen = x.reservado ? '' : (x.anadido_por === 'equipo' ? ' <span style="color:#888;">(añadido por el equipo)</span>' : ' <span style="color:#888;">(añadido por el chofer)</span>');
+  var precio = x.precio_unidad * x.cantidad;
+  return escFac(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + ' ' + (precio > 0 ? eurFac(precio) : 'Gratis') + origen;
+}
+
+function cargarPorEmitir() {
+  var caja = document.getElementById('lista-por-emitir');
+  if (!caja) return;
+  fetch('/admin/facturas-por-emitir')
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      _porEmitir = d.lista || [];
+      _extrasDisponibles = d.extras_disponibles || [];
+      pintarBadgePorEmitir(_porEmitir.length);
+      if (!_porEmitir.length) { caja.innerHTML = '<p style="color:var(--texto-muted);font-size:13px;">No hay facturas por emitir.</p>'; return; }
+      caja.innerHTML = '<table class="tabla-admin"><thead><tr>' +
+        '<th>PNR</th><th>Factura a nombre de</th><th>Viaje</th><th>Taxímetro</th><th>Extras</th><th>Total</th><th>Plazo</th><th>Acciones</th>' +
+        '</tr></thead><tbody>' +
+        _porEmitir.map(function(f) {
+          var extras = (f.extras || []).map(textoExtraFac).concat((f.conceptos || []).map(function(k) { return escFac(k.descripcion) + ' ' + eurFac(k.importe) + ' <span style="color:#888;">(concepto)</span>'; }));
+          return '<tr>' +
+            '<td style="font-family:monospace;">' + escFac(f.numero_reserva) + '</td>' +
+            '<td>' + escFac(nombreDestFac(f.destinatario)) + '<br><span style="font-size:11px;color:#888;">' + escFac(f.emails.join(' · ')) + '</span></td>' +
+            '<td style="font-size:13px;white-space:nowrap;">' + fechaCortaFac(f.fecha) + '</td>' +
+            '<td style="font-family:monospace;white-space:nowrap;">' + eurFac(f.importe_taximetro) + '</td>' +
+            '<td style="font-size:12px;">' + (extras.length ? extras.join('<br>') : '—') + '</td>' +
+            '<td style="font-family:monospace;font-weight:700;white-space:nowrap;">' + (f.total === null ? '—' : eurFac(f.total)) + '</td>' +
+            '<td style="font-size:12px;">' + textoPlazoFac(f.plazo) + '</td>' +
+            '<td><div style="display:flex;flex-direction:column;gap:6px;">' +
+              '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;white-space:nowrap;" onclick="abrirRevision(' + f.reserva_id + ')">✏️ Revisar</button>' +
+              '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;white-space:nowrap;" onclick="emitirDesdeLista(' + f.reserva_id + ', this)">✅ Emitir factura</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('') +
+        '</tbody></table>';
+    })
+    .catch(function() { caja.innerHTML = '<p style="color:var(--rojo-error);font-size:13px;">No se pudo cargar la lista.</p>'; });
+}
+
+function pintarBadgePorEmitir(n) {
+  var b = document.getElementById('badge-por-emitir');
+  if (!b) return;
+  b.textContent = n;
+  b.style.display = n > 0 ? 'inline-block' : 'none';
+}
+function cargarBadgePorEmitir() {
+  fetch('/admin/facturas-por-emitir/cuenta').then(function(r) { return r.json(); }).then(function(d) { pintarBadgePorEmitir(d.n || 0); }).catch(function() {});
+}
+
+function avisoPorEmitir(ok, texto) {
+  var av = document.getElementById('aviso-por-emitir');
+  av.style.display = 'block';
+  av.style.color = ok ? 'var(--verde-ok)' : 'var(--rojo-error)';
+  av.textContent = texto;
+}
+function textoEmitida(d) {
+  return '✅ Factura ' + d.numero_factura + ' emitida' + (d.enviada ? ' y enviada a ' + d.emails.join(' y ') + '.' : '. ⚠️ No se pudo enviar (' + (d.error_envio || 'error') + '): envíala desde «📄 Facturas emitidas» → «📧 Enviar».');
+}
+
+function emitirDesdeLista(reservaId, btn) {
+  var f = _porEmitir.find(function(x) { return x.reserva_id === reservaId; });
+  if (!f) return;
+  if (f.error_igic) { avisoPorEmitir(false, f.error_igic); return; }
+  if (!confirm('¿Emitir la factura de ' + f.numero_reserva + ' por ' + eurFac(f.total) + '?\nSe le pone número y se envía a ' + f.emails.join(' y ') + '. Después ya no se puede cambiar.')) return;
+  btn.disabled = true; btn.textContent = 'Emitiendo…';
+  fetch('/admin/facturas-por-emitir/' + reservaId + '/emitir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) { avisoPorEmitir(d.enviada, textoEmitida(d)); cargarPorEmitir(); cargarFacturas(); }
+      else { avisoPorEmitir(false, d.error || 'No se pudo emitir.'); btn.disabled = false; btn.textContent = '✅ Emitir factura'; }
+    })
+    .catch(function() { avisoPorEmitir(false, 'Error de conexión.'); btn.disabled = false; btn.textContent = '✅ Emitir factura'; });
+}
+
+function abrirRevision(reservaId) {
+  var f = _porEmitir.find(function(x) { return x.reserva_id === reservaId; });
+  if (!f) return;
+  _rev = { f: f, extras: JSON.parse(JSON.stringify(f.extras || [])), conceptos: JSON.parse(JSON.stringify(f.conceptos || [])) };
+  document.getElementById('rev-sub').textContent = 'Reserva ' + f.numero_reserva + ' · ' + (f.origen || '—') + ' → ' + (f.destino || '—') + ' · ' + fechaCortaFac(f.fecha) + (f.chofer ? ' · Chofer: ' + f.chofer : '');
+  var d = f.destinatario;
+  document.getElementById('rev-destinatario').innerHTML = '<div style="font-size:11px;color:#888;margin-bottom:4px;">Factura a nombre de (de «Mis datos» del cliente)</div>' +
+    (d.tipo === 'empresa'
+      ? '<strong>' + escFac(d.razon_social) + '</strong> · NIF ' + escFac(d.nif) + '<br>' + escFac([d.direccion, d.cp_ciudad, d.pais].filter(Boolean).join(' · '))
+      : '<strong>' + escFac(d.nombre) + '</strong> · ' + escFac(d.email) + (d.telefono ? ' · ' + escFac(d.telefono) : ''));
+  document.getElementById('rev-taximetro').value = String(f.importe_taximetro.toFixed(2)).replace('.', ',');
+  var orig = document.getElementById('rev-chofer-original');
+  if (f.taximetro_chofer !== null && Math.abs(f.taximetro_chofer - f.importe_taximetro) > 0.001) { orig.style.display = 'block'; orig.textContent = 'El chofer puso ' + eurFac(f.taximetro_chofer) + '.'; }
+  else orig.style.display = 'none';
+  document.getElementById('rev-emails').textContent = 'Se enviará a: ' + f.emails.join(' y ');
+  document.getElementById('rev-aviso').style.display = 'none';
+  document.getElementById('rev-anadir-extra').style.display = 'none';
+  document.getElementById('rev-nuevo-concepto').style.display = 'none';
+  pintarLineasRevision();
+  document.getElementById('modal-revisar-factura').style.display = 'flex';
+}
+function cerrarRevision() { document.getElementById('modal-revisar-factura').style.display = 'none'; _rev = null; }
+
+function pintarLineasRevision() {
+  var html = '';
+  _rev.extras.forEach(function(x, i) {
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #eee;padding:6px 0;font-size:13px;">' +
+      '<span>Extra: ' + escFac(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + ' <span style="font-size:11px;color:#888;">(' + (x.reservado ? 'reservado' : (x.anadido_por === 'equipo' ? 'añadido por el equipo' : 'añadido por el chofer')) + ')</span></span>' +
+      '<span style="white-space:nowrap;font-family:monospace;">' + (x.precio_unidad * x.cantidad > 0 ? eurFac(x.precio_unidad * x.cantidad) : 'Gratis') +
+      ' <button type="button" onclick="quitarExtraRevision(' + i + ')" title="Quitar" style="background:none;border:none;cursor:pointer;font-size:15px;color:#555;">✕</button></span></div>';
+  });
+  _rev.conceptos.forEach(function(k, i) {
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #eee;padding:6px 0;font-size:13px;">' +
+      '<span>' + escFac(k.descripcion) + ' <span style="font-size:11px;color:#888;">(concepto)</span></span>' +
+      '<span style="white-space:nowrap;font-family:monospace;">' + eurFac(k.importe) +
+      ' <button type="button" onclick="quitarConceptoRevision(' + i + ')" title="Quitar" style="background:none;border:none;cursor:pointer;font-size:15px;color:#555;">✕</button></span></div>';
+  });
+  document.getElementById('rev-lineas').innerHTML = html;
+  pintarTotalesRevision();
+}
+function pintarTotalesRevision() {
+  var imp = numFac(document.getElementById('rev-taximetro').value);
+  var total = (isNaN(imp) ? 0 : imp) + _rev.extras.reduce(function(t, x) { return t + x.precio_unidad * x.cantidad; }, 0) + _rev.conceptos.reduce(function(t, k) { return t + k.importe; }, 0);
+  var desg = (_rev.f.desglose || []).map(function(g) {
+    return g.exento ? '<div style="display:flex;justify-content:space-between;color:#555;"><span>Exento de IGIC</span></div>'
+      : '<div style="display:flex;justify-content:space-between;color:#555;"><span>IGIC ' + escFac(g.nombre) + ' (' + String(g.pct).replace('.', ',') + ' %)</span><span>lo calcula el programa al emitir</span></div>';
+  }).join('');
+  document.getElementById('rev-totales').innerHTML = desg +
+    '<div style="display:flex;justify-content:space-between;font-weight:700;font-size:15px;margin-top:6px;"><span>TOTAL</span><span style="font-family:monospace;">' + (isNaN(imp) ? '—' : eurFac(total)) + '</span></div>';
+}
+function quitarExtraRevision(i) { _rev.extras.splice(i, 1); pintarLineasRevision(); }
+function quitarConceptoRevision(i) { _rev.conceptos.splice(i, 1); pintarLineasRevision(); }
+function mostrarAnadirExtraRevision() {
+  var sel = document.getElementById('rev-anadir-extra');
+  var libres = _extrasDisponibles.filter(function(e) { return !_rev.extras.some(function(x) { return x.extra_id === e.extra_id; }); });
+  sel.innerHTML = '<option value="">Elige el extra…</option>' + libres.map(function(e) { return '<option value="' + e.extra_id + '">' + escFac(e.nombre) + ' · ' + (e.precio > 0 ? eurFac(e.precio) : 'Gratis') + '</option>'; }).join('');
+  sel.style.display = 'block';
+}
+function anadirExtraRevision(id) {
+  var e = _extrasDisponibles.find(function(x) { return String(x.extra_id) === String(id); });
+  if (!e) return;
+  _rev.extras.push({ extra_id: e.extra_id, nombre: e.nombre, cantidad: 1, precio_unidad: e.precio, reservado: false, anadido_por: 'equipo' });
+  document.getElementById('rev-anadir-extra').style.display = 'none';
+  pintarLineasRevision();
+}
+function mostrarAnadirConceptoRevision() {
+  var c = document.getElementById('rev-nuevo-concepto');
+  c.style.display = 'flex';
+  document.getElementById('rev-concepto-desc').focus();
+}
+function anadirConceptoRevision() {
+  var d = document.getElementById('rev-concepto-desc').value.trim();
+  var imp = numFac(document.getElementById('rev-concepto-imp').value);
+  var av = document.getElementById('rev-aviso');
+  if (!d || !(imp > 0)) { av.style.display = 'block'; av.style.color = 'var(--rojo-error)'; av.textContent = 'Escribe la descripción y un importe válido del concepto.'; return; }
+  av.style.display = 'none';
+  _rev.conceptos.push({ descripcion: d, importe: imp });
+  document.getElementById('rev-concepto-desc').value = ''; document.getElementById('rev-concepto-imp').value = '';
+  document.getElementById('rev-nuevo-concepto').style.display = 'none';
+  pintarLineasRevision();
+}
+function cuerpoRevision() {
+  return {
+    importe_taximetro: document.getElementById('rev-taximetro').value,
+    extras: _rev.extras.map(function(x) { return { extra_id: x.extra_id }; }),
+    conceptos: _rev.conceptos
+  };
+}
+function avisoRevision(ok, texto) {
+  var av = document.getElementById('rev-aviso');
+  av.style.display = 'block'; av.style.color = ok ? 'var(--verde-ok)' : 'var(--rojo-error)'; av.textContent = texto;
+}
+function guardarRevision() {
+  if (isNaN(numFac(document.getElementById('rev-taximetro').value))) { avisoRevision(false, 'El importe del taxímetro no es válido.'); return; }
+  fetch('/admin/facturas-por-emitir/' + _rev.f.reserva_id + '/guardar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpoRevision()) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) { cerrarRevision(); avisoPorEmitir(true, '💾 Guardado sin emitir.'); cargarPorEmitir(); }
+      else avisoRevision(false, d.error || 'No se pudo guardar.');
+    })
+    .catch(function() { avisoRevision(false, 'Error de conexión.'); });
+}
+function emitirDesdeRevision() {
+  var imp = numFac(document.getElementById('rev-taximetro').value);
+  if (isNaN(imp) || !(imp > 0)) { avisoRevision(false, 'El importe del taxímetro no es válido.'); return; }
+  if (_rev.f.error_igic) { avisoRevision(false, _rev.f.error_igic); return; }
+  if (!confirm('¿Emitir la factura de ' + _rev.f.numero_reserva + '?\nSe le pone número y se envía a ' + _rev.f.emails.join(' y ') + '. Después ya no se puede cambiar.')) return;
+  var b = document.getElementById('rev-btn-emitir');
+  b.disabled = true; b.textContent = 'Emitiendo…';
+  fetch('/admin/facturas-por-emitir/' + _rev.f.reserva_id + '/emitir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpoRevision()) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      b.disabled = false; b.textContent = '✅ Emitir factura';
+      if (d.ok) { cerrarRevision(); avisoPorEmitir(d.enviada, textoEmitida(d)); cargarPorEmitir(); cargarFacturas(); }
+      else avisoRevision(false, d.error || 'No se pudo emitir.');
+    })
+    .catch(function() { b.disabled = false; b.textContent = '✅ Emitir factura'; avisoRevision(false, 'Error de conexión.'); });
 }
 
 function guardarFacturacion() {
@@ -10191,20 +10432,19 @@ function cargarFacturas() {
         return;
       }
       lista.innerHTML = '<table class="tabla-admin"><thead><tr>' +
-        '<th>Nº Factura</th><th>PNR</th><th>Cliente</th><th>Fecha</th><th>Importe</th><th>Acciones</th>' +
+        '<th>Nº Factura</th><th>PNR</th><th>Cliente</th><th>Fecha de emisión</th><th>Importe</th><th>Acciones</th>' +
         '</tr></thead><tbody>' +
         d.facturas.map(function(f) {
           var fecha = new Date(f.generada_en).toLocaleDateString('es-ES', {day:'numeric', month:'short', year:'numeric'});
           return '<tr>' +
-            '<td style="font-family:monospace;font-weight:600;">' + f.numero_factura + '</td>' +
+            '<td style="font-family:monospace;font-weight:600;">' + f.numero_factura + '<br><span style="font-family:inherit;font-size:11px;color:var(--verde-ok);font-weight:600;">✅ Emitida</span></td>' +
             '<td style="font-family:monospace;">' + f.numero_reserva + '</td>' +
-            '<td>' + f.nombre_cliente + '<br><span style="font-size:11px;color:#888;">' + f.email_cliente + '</span></td>' +
+            '<td>' + escFac(f.destinatario && f.destinatario.tipo === 'empresa' ? f.destinatario.razon_social : f.nombre_cliente) + '<br><span style="font-size:11px;color:#888;">' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(' · ')) + '</span></td>' +
             '<td style="font-size:13px;">' + fecha + '</td>' +
-            '<td style="font-family:monospace;font-weight:600;">' + parseFloat(f.importe_total).toFixed(2) + ' €</td>' +
+            '<td style="font-family:monospace;font-weight:600;">' + parseFloat(f.importe_total).toFixed(2).replace('.', ',') + ' €</td>' +
             '<td style="display:flex;gap:6px;flex-wrap:wrap;">' +
               '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;" onclick="descargarFacturaAdmin(' + f.reserva_id + ', \'' + f.numero_reserva + '\')">📄 Descargar</button>' +
-              '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;" onclick="abrirModalFactura(' + f.id + ', \'' + f.email_cliente + '\')">📧 Enviar</button>' +
-              '<button class="boton-secundario" style="font-size:0.78rem;padding:4px 10px;background:#6c757d;" onclick="abrirConceptosExtra(' + f.id + ', \'' + f.numero_factura + '\')">+ Conceptos</button>' +
+              '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;" onclick="abrirModalFactura(' + f.id + ', \'' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(', ')) + '\')">📧 Enviar</button>' +
             '</td>' +
           '</tr>';
         }).join('') +
@@ -10256,93 +10496,16 @@ function descargarFacturaAdmin(reservaId, pnr) {
     .catch(function() { alert('Error al generar la factura.'); });
 }
 
-var _conceptosFacturaId = null;
-
-function abrirConceptosExtra(facturaId, numeroFactura) {
-  _conceptosFacturaId = facturaId;
-  document.getElementById('modal-conceptos-titulo').textContent = 'Factura ' + numeroFactura;
-  document.getElementById('concepto-descripcion').value = '';
-  document.getElementById('concepto-importe').value = '';
-  document.getElementById('aviso-concepto').style.display = 'none';
-  document.getElementById('modal-conceptos-extra').style.display = 'flex';
-  cargarConceptosExtra();
-}
-
-function cerrarConceptosExtra() {
-  document.getElementById('modal-conceptos-extra').style.display = 'none';
-  _conceptosFacturaId = null;
-  cargarFacturas();
-}
-
-function cargarConceptosExtra() {
-  if (!_conceptosFacturaId) return;
-  var lista = document.getElementById('modal-conceptos-lista');
-  lista.innerHTML = '<p style="font-size:13px;color:#888;">Cargando...</p>';
-  fetch('/admin/facturas/' + _conceptosFacturaId + '/conceptos-extra')
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (!d.conceptos || !d.conceptos.length) {
-        lista.innerHTML = '<p style="font-size:13px;color:#888;">No hay conceptos extra añadidos.</p>';
-        return;
-      }
-      lista.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px;">' +
-        '<thead><tr><th style="text-align:left;padding:6px 4px;border-bottom:1px solid #eee;">Descripción</th>' +
-        '<th style="text-align:right;padding:6px 4px;border-bottom:1px solid #eee;">Importe</th>' +
-        '<th style="padding:6px 4px;border-bottom:1px solid #eee;"></th></tr></thead><tbody>' +
-        d.conceptos.map(function(c) {
-          return '<tr>' +
-            '<td style="padding:6px 4px;">' + c.descripcion + '</td>' +
-            '<td style="text-align:right;padding:6px 4px;font-family:monospace;">' + parseFloat(c.importe).toFixed(2) + ' €</td>' +
-            '<td style="padding:6px 4px;text-align:center;">' +
-              '<button onclick="eliminarConceptoExtra(' + c.id + ')" style="background:none;border:none;color:var(--rojo);cursor:pointer;font-size:16px;" title="Eliminar">×</button>' +
-            '</td></tr>';
-        }).join('') +
-        '</tbody></table>';
-    });
-}
-
-function guardarConceptoExtra() {
-  if (!_conceptosFacturaId) return;
-  var desc = document.getElementById('concepto-descripcion').value.trim();
-  var imp = document.getElementById('concepto-importe').value.trim();
-  var av = document.getElementById('aviso-concepto');
-  if (!desc) { av.style.display='block'; av.style.color='var(--rojo)'; av.textContent='Escribe una descripción.'; return; }
-  if (!imp || isNaN(parseFloat(imp)) || parseFloat(imp) <= 0) { av.style.display='block'; av.style.color='var(--rojo)'; av.textContent='Escribe un importe válido.'; return; }
-  av.style.display='block'; av.style.color='#888'; av.textContent='Guardando...';
-  fetch('/admin/facturas/' + _conceptosFacturaId + '/conceptos-extra', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ descripcion: desc, importe: parseFloat(imp) })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(d) {
-    if (d.ok) {
-      document.getElementById('concepto-descripcion').value = '';
-      document.getElementById('concepto-importe').value = '';
-      av.style.color='green'; av.textContent='✅ Concepto añadido.';
-      setTimeout(function() { av.style.display='none'; }, 2000);
-      cargarConceptosExtra();
-    } else {
-      av.style.color='var(--rojo)'; av.textContent = d.error || 'Error al guardar.';
-    }
-  });
-}
-
-function eliminarConceptoExtra(conceptoId) {
-  if (!confirm('¿Eliminar este concepto?')) return;
-  fetch('/admin/facturas/conceptos-extra/' + conceptoId, { method: 'DELETE' })
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.ok) cargarConceptosExtra();
-    });
-}
+// (10/12/2026) Una factura emitida ya no se cambia: «+ Conceptos» se quitó de «📄 Facturas emitidas»;
+// los conceptos se añaden antes de emitir, en «✏️ Revisar factura por emitir».
 
 function descargarFactura() {
   if (!reservaDetalleId) return;
   var btn = event.target;
   btn.textContent = 'Generando...'; btn.disabled = true;
   fetch('/admin/reservas/' + reservaDetalleId + '/factura')
-    .then(function(r) { if (!r.ok) throw new Error(); return r.blob(); })
+    // (10/12/2026) Sin factura emitida: se dice dónde está, en lugar de «❌ Error»
+    .then(function(r) { if (r.status === 404) return r.json().then(function(d) { alert(d.error || 'Esta reserva aún no tiene factura emitida.'); throw new Error('sin factura'); }); if (!r.ok) throw new Error(); return r.blob(); })
     .then(function(blob) {
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -11203,6 +11366,14 @@ function abrirDetalleReserva(id, sinScroll) {
           '<tr><th>Precio viaje</th><td>' + viaje.toFixed(2) + ' €</td></tr>' +
           extrasHtml +
           '<tr><th>Total estimado</th><td><strong>' + total.toFixed(2) + ' €</strong></td></tr>' +
+          // (10/12/2026) Lo que apuntó el chofer al terminar (con lo revisado por el equipo) y la factura
+          (r.cierre
+            ? '<tr><th>Taxímetro (al terminar)</th><td>' + parseFloat(r.cierre.importe_taximetro).toFixed(2) + ' €</td></tr>' +
+              ((r.cierre.extras || []).length ? '<tr><th>Extras usados</th><td>' + r.cierre.extras.map(function(x) { var imp = (parseFloat(x.precio_unidad) || 0) * (parseInt(x.cantidad, 10) || 1); return escFac(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + ' (' + (imp > 0 ? imp.toFixed(2) + ' €' : 'gratis') + (x.reservado ? '' : x.anadido_por === 'equipo' ? ', añadido por el equipo' : ', añadido por el chofer') + ')'; }).join(', ') + '</td></tr>' : '') +
+              ((r.cierre.conceptos || []).length ? '<tr><th>Conceptos</th><td>' + r.cierre.conceptos.map(function(k) { return escFac(k.descripcion) + ' (' + parseFloat(k.importe).toFixed(2) + ' €)'; }).join(', ') + '</td></tr>' : '') +
+              '<tr><th>Total cobrado</th><td><strong>' + parseFloat(r.cierre.total_cobrado).toFixed(2) + ' €</strong></td></tr>' +
+              '<tr><th>Factura</th><td>' + (r.factura_numero ? escFac(r.factura_numero) + ' <span style="color:var(--verde-ok);font-weight:600;">✅ Emitida el ' + new Date(r.factura_fecha).toLocaleDateString('es-ES') + '</span>' : '<span style="color:#b9770e;font-weight:600;">🧾 Por emitir</span> <span style="font-size:11px;color:#888;">(Facturación → «🧾 Facturas por emitir»)</span>') + '</td></tr>'
+            : '') +
           '<tr><th>Depósito</th><td>' + (r.deposito_pagado ? '<span style="color:#2d7a4f;font-weight:600;">💳 Pagado</span>' : '<span style="color:#e07b5a;">⏳ Pendiente de pago</span>') + '</td></tr>' +
         '</table>';
 
@@ -13519,6 +13690,8 @@ function cargarConfigFiscal() {
       if (d.modo_facturacion)     document.getElementById('fiscal-modo-facturacion').value = d.modo_facturacion;
       if (d.comision_por_defecto != null) document.getElementById('fiscal-comision-defecto').value = d.comision_por_defecto;
       if (d.noshow_igic)          document.getElementById('fiscal-noshow-igic').value = d.noshow_igic;
+      var radioModelo = document.querySelector('input[name="fiscal-igic-modelo"][value="' + (d.igic_modelo === 'por_extra' ? 'por_extra' : 'uno') + '"]');
+      if (radioModelo) radioModelo.checked = true;
       if (d.emails_gestoria) cargarEmailsGestoria(d.emails_gestoria);
       _anioFiscal = d.anio_actual || _anioFiscal;
       _tiposIgic = (d.tipos_igic || []).map(function(t) {
@@ -13626,6 +13799,7 @@ function guardarConfigFiscal() {
     noshow_igic:       document.getElementById('fiscal-noshow-igic').value,
     tipos_igic:        _tiposIgic.map(function(t) { return { key: t.key, id: t.id, nombre: t.nombre, porcentaje: t.porcentaje, exento: t.exento, frase_exento: t.frase_exento }; }),
     igic_traslado_key: document.getElementById('fiscal-igic-traslado').value,
+    igic_modelo:       (document.querySelector('input[name="fiscal-igic-modelo"]:checked') || {}).value || 'uno',
     series:            _seriesFiscal.map(function(s) { return { tipo: s.tipo, serie: s.serie, num_siguiente: s.num_siguiente }; }),
     emails_gestoria:   Array.from(document.querySelectorAll('#lista-emails-gestoria span')).map(function(s){return s.textContent.trim();}).join(',')
   };

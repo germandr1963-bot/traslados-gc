@@ -356,6 +356,22 @@
     // (17/11/2026) Si el cliente quita o añade la asistencia especial, el recuadro desaparece o aparece solo, sin recargar.
     // Cada 2 minutos (y al volver a la pantalla) se miran las reservas y solo se quita ese recuadro:
     // no se cierra ninguna reserva abierta ni se borra nada de lo que el chofer esté escribiendo.
+    function htmlCierreChofer(c) {
+      var eu = function(n) { return (Math.round(n * 100) / 100).toFixed(2).replace('.', ',') + ' €'; };
+      var esc = function(x){ return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;'); };
+      var total = c.taximetro;
+      var filas = '<div style="display:flex;justify-content:space-between;font-size:13px;margin:3px 0;"><span>Taxímetro</span><strong>' + eu(c.taximetro) + '</strong></div>';
+      (c.extras || []).forEach(function(x) {
+        var imp = (parseFloat(x.precio_unidad) || 0) * (parseInt(x.cantidad, 10) || 1);
+        total += imp;
+        filas += '<div style="display:flex;justify-content:space-between;font-size:13px;margin:3px 0;"><span>' + esc(x.nombre) + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + '</span><span>' + (imp > 0 ? eu(imp) : 'Gratis') + '</span></div>';
+      });
+      return '<div style="margin:14px 0;padding:12px 14px;background:#f1f7f4;border:1px solid #cfe5d9;border-radius:8px;">' +
+          '<div style="font-size:14px;font-weight:700;color:#1C1815;margin-bottom:6px;">🏁 Lo que apuntaste al terminar</div>' + filas +
+          '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;border-top:1px solid #cfe5d9;margin-top:6px;padding-top:6px;"><span>Total cobrado al cliente</span><span>' + eu(total) + '</span></div>' +
+        '</div>';
+    }
+
     function htmlAsistenciaChofer(r) {
       if (!(r.asistencia && r.asistencia.length)) return '';
       var esc = function(x){ return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;'); };
@@ -501,6 +517,8 @@
                   '<div style="font-size:17px;font-weight:800;color:#C1502E;margin-top:8px;">Total a cobrar: ' + totalACobrar.toFixed(2) + ' €</div>' +
                 '</div>'
               : '') +
+            // (10/12/2026) Reserva terminada: lo que apuntó el chofer en «🏁 Servicio terminado»
+            (r.cierre ? htmlCierreChofer(r.cierre) : '') +
             '<div class="seccion-label">Mensajes del equipo</div>' +
             '<div class="hilo-mensajes" id="hilo-' + r.id + '"><div class="msg-sin">Cargando...</div></div>' +
             '<div class="botones-reserva">' +
