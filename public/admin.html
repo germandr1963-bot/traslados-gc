@@ -10471,7 +10471,7 @@ function cargarFacturas() {
             '<td style="display:flex;gap:6px;flex-wrap:wrap;">' +
               '<button class="boton-costa" style="font-size:0.78rem;padding:4px 10px;' + apagado + '" onclick="descargarFacturaAdmin(' + f.reserva_id + ', \'' + f.numero_reserva + '\', ' + f.id + ', \'' + escFac(f.numero_factura) + '\')">📄 Descargar</button>' +
               '<button class="boton-primario" style="font-size:0.78rem;padding:4px 10px;' + apagado + '" onclick="abrirModalFactura(' + f.id + ', \'' + escFac((f.emails_envio || f.email_cliente || '').split(',').join(', ')) + '\')">📧 Enviar</button>' +
-              (puedeRehacer ? '<button class="boton-secundario" style="font-size:0.78rem;padding:4px 10px;background:#6c757d;" onclick="abrirRehacerFactura(' + f.id + ')">🔄 Rehacer factura</button>' : '') +
+              (puedeRehacer ? '<button class="boton-secundario" style="font-size:0.78rem;padding:4px 10px;background:#f7f7f8;color:#4a4f57;border:1px solid #dcdfe3;" onclick="abrirRehacerFactura(' + f.id + ')">🔄 Rehacer factura</button>' : '') +
             '</td>' +
           '</tr>';
         }).join('') +
