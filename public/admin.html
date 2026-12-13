@@ -12391,7 +12391,7 @@ function pintarBloquesExtras(lista, contenedorId) {
   cont.innerHTML = bloques.map(function (b) {
     var filas = porBloque[b].map(function (ex) {
       return '<tr>' +
-        '<td>' + ex.nombre + (ex.notas_chofer ? '<div style="font-size:11px;color:var(--texto-muted);">' + ex.notas_chofer + '</div>' : '') + '</td>' +
+        '<td style="white-space:normal;">' + ex.nombre + (ex.notas_chofer ? '<div style="font-size:11px;color:var(--texto-muted);">' + ex.notas_chofer + '</div>' : '') + '</td>' +
         '<td>' + (ex.tipo_seleccion === 'contador' ? 'Contador' : ex.tipo_seleccion === 'informativo' ? 'Informativo' : 'Casilla') + '</td>' +
         '<td>' + Number(ex.precio).toFixed(2) + ' €</td>' +
         '<td><span class="' + (ex.activo ? 'insignia-ok' : 'insignia-suspendido') + '">' + (ex.activo ? 'Publicado' : 'Borrador') + '</span></td>' +
@@ -12432,8 +12432,8 @@ function pintarAvisos(lista) {
   }
   var filas = lista.map(function (a) {
     return '<tr>' +
-      '<td>' + a.nombre + '</td>' +
-      '<td>' + (a.nota_interna ? '<span style="font-size:11px;color:var(--texto-muted);">' + a.nota_interna + '</span>' : '—') + '</td>' +
+      '<td style="white-space:normal;">' + a.nombre + '</td>' +
+      '<td style="white-space:normal;">' + (a.nota_interna ? '<span style="font-size:11px;color:var(--texto-muted);">' + a.nota_interna + '</span>' : '—') + '</td>' +
       '<td><span class="' + (a.activo ? 'insignia-ok' : 'insignia-suspendido') + '">' + (a.activo ? 'Publicado' : 'Borrador') + '</span></td>' +
       '<td>' +
         '<button class="boton-costa" style="font-size:12px;padding:4px 10px;margin-right:6px;" onclick="abrirFormularioAviso(' + a.id + ')">✏️ Editar</button>' +
@@ -12528,8 +12528,8 @@ function pintarPreferencias(lista) {
   }
   var filas = lista.map(function (p) {
     return '<tr>' +
-      '<td>' + p.nombre + '</td>' +
-      '<td><span style="font-size:11px;color:var(--texto-muted);">' + p.opciones + '</span></td>' +
+      '<td style="white-space:normal;">' + p.nombre + '</td>' +
+      '<td style="white-space:normal;"><span style="font-size:11px;color:var(--texto-muted);">' + p.opciones + '</span></td>' +
       '<td><span class="' + (p.activo ? 'insignia-ok' : 'insignia-suspendido') + '">' + (p.activo ? 'Publicado' : 'Borrador') + '</span></td>' +
       '<td>' +
         '<button class="boton-costa" style="font-size:12px;padding:4px 10px;margin-right:6px;" onclick="abrirFormularioPreferencia(' + p.id + ')">✏️ Editar</button>' +
@@ -12640,7 +12640,7 @@ function pintarServiciosIncluidos(lista) {
   var filas = lista.map(function (sv) {
     return '<tr>' +
       '<td style="font-size:20px;text-align:center;width:40px;">' + (sv.icono || '') + '</td>' +
-      '<td>' + sv.texto + '</td>' +
+      '<td style="white-space:normal;">' + sv.texto + '</td>' +
       '<td style="text-align:center;">' + sv.orden + '</td>' +
       '<td><span class="' + (sv.activo ? 'insignia-ok' : 'insignia-suspendido') + '">' + (sv.activo ? 'Publicado' : 'Borrador') + '</span></td>' +
       '<td>' +
