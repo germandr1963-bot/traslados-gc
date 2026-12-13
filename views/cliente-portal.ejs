@@ -401,10 +401,25 @@
       }
 
       // Factura disponible (también cuando el viaje ya ha pasado)
-      if (r.tiene_factura) {
+      // (13/12/2026) Tres estados: en preparación (amarillo), emitida (un botón) y rehecha (nueva + rectificativa)
+      var _fac = r.factura || {};
+      var _btnFac = function (url, texto) {
+        return '<a href="' + url + '" download style="display:inline-flex;align-items:center;gap:8px;background:#e8f5e9;border:1px solid #c8e6c9;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#2e7d32;text-decoration:none;max-width:100%;box-sizing:border-box;word-break:break-word;">' + texto + '</a>';
+      };
+      if (_fac.en_preparacion) {
         html += '<div style="margin-bottom:12px;">' +
-          '<a href="/api/cliente/factura/' + r.id + '" download style="display:inline-flex;align-items:center;gap:8px;background:#e8f5e9;border:1px solid #c8e6c9;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#2e7d32;text-decoration:none;">' + tx('por_descargar_factura') + '</a>' +
+          '<div style="display:inline-flex;align-items:center;gap:8px;background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#8a6d1f;">' + tx('por_factura_preparacion') + '</div>' +
+          '<div style="font-size:12px;color:#777;margin-top:6px;">' + tx('por_factura_preparacion_nota') + '</div>' +
         '</div>';
+      } else if (_fac.vigente && _fac.rectificativas && _fac.rectificativas.length) {
+        html += '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:12px;">' +
+          _btnFac('/api/cliente/factura/' + r.id, tx('por_descargar_factura_num', { numero: String(_fac.vigente.numero) }));
+        _fac.rectificativas.forEach(function (x) {
+          html += _btnFac('/api/cliente/factura/' + r.id + '?f=' + x.id, tx('por_descargar_rectificativa', { numero: String(x.numero) }));
+        });
+        html += '</div>';
+      } else if (r.tiene_factura) {
+        html += '<div style="margin-bottom:12px;">' + _btnFac('/api/cliente/factura/' + r.id, tx('por_descargar_factura')) + '</div>';
       }
 
       // Solo si no es historial: modificar (los mensajes van aparte, más abajo)
