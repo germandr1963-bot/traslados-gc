@@ -57,7 +57,7 @@ async function enviarEmail({ to, subject, html, replyTo }) {
   return true;
 }
 
-async function enviarEmailConAdjunto({ to, subject, html, adjunto }) {
+async function enviarEmailConAdjunto({ to, subject, html, adjunto, adjuntos }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     console.warn('Email no configurado — falta RESEND_API_KEY');
@@ -69,13 +69,12 @@ async function enviarEmailConAdjunto({ to, subject, html, adjunto }) {
     subject: subject,
     html: html
   };
-  if (adjunto) {
-    body.attachments = [{
-      filename: adjunto.filename,
-      content: Buffer.isBuffer(adjunto.content)
-        ? adjunto.content.toString('base64')
-        : adjunto.content
-    }];
+  // (13/12/2026) adjuntos: varios archivos en el mismo email (p. ej. factura nueva + rectificativa)
+  const _lista = (adjuntos && adjuntos.length) ? adjuntos : (adjunto ? [adjunto] : []);
+  if (_lista.length) {
+    body.attachments = _lista.map(function (a) {
+      return { filename: a.filename, content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content };
+    });
   }
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -2154,6 +2153,12 @@ async function initSchema() {
     { clave: 'fac_base_imponible',   contexto: 'Línea del desglose de impuestos: base imponible de un tipo de IGIC (el programa añade detrás el tipo, ej: Base imponible IGIC General (7 %))', es: 'Base imponible' },
     { clave: 'fac_cuota_igic',       contexto: 'Línea del desglose de impuestos: cuota de un tipo de IGIC (el programa añade detrás el tipo, ej: Cuota IGIC General (7 %))', es: 'Cuota' },
     { clave: 'fac_exento_igic',      contexto: 'Línea del desglose de impuestos para lo que está exento', es: 'Exento de IGIC' },
+    // (13/12/2026) Factura rectificativa («🔄 Rehacer factura»)
+    { clave: 'fac_titulo_rectificativa', contexto: 'Título grande de la factura rectificativa en PDF, en MAYÚSCULAS', es: 'FACTURA RECTIFICATIVA' },
+    { clave: 'fac_rectificada',      contexto: 'Factura rectificativa: etiqueta de la factura que se anula (ej: Factura rectificada: TGC/2026/00024, del 8 de diciembre de 2026)', es: 'Factura rectificada' },
+    { clave: 'fac_rectificada_del',  contexto: 'Palabra entre el número y la fecha de la factura rectificada (ej: TGC/2026/00024, del 8 de diciembre de 2026)', es: 'del' },
+    { clave: 'fac_motivo',           contexto: 'Factura rectificativa: etiqueta del motivo', es: 'Motivo' },
+    { clave: 'fac_motivo_datos_cliente', contexto: 'Factura rectificativa: motivo cuando se rehace por datos del cliente incorrectos', es: 'anula la factura por datos del cliente incorrectos.' },
     { clave: 'fac_nombre_archivo',   contexto: 'Palabra con la que empieza el nombre del archivo PDF de la factura (ej: Factura-TGC-2026-0015.pdf). Se usa exactamente como se escribe, con sus mayúsculas, acentos y letras propias del idioma.', es: 'Factura' },
   ];
   for (const tx of TEXTOS_FACTURA_PDF) {
@@ -3714,6 +3719,22 @@ Un saludo cordial, 🙏
 <strong>El equipo de Traslados GC</strong>
 `,
       cuerpo_whatsapp: 'Hola, *{nombre_cliente}* 👋\n\n📄 Adjuntamos la factura *{numero_factura}* correspondiente a tu reserva *{numero_reserva}*.\n\n🙏 🙏 Gracias por viajar con Traslados GC.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
+    // (13/12/2026) Factura rehecha: lleva la factura nueva y la rectificativa. Trato formal desde el principio.
+    { clave: 'cliente_factura_rehecha', nombre: 'Factura rehecha (al cliente)', categoria: 'cliente',
+      asunto_email: '\ud83d\udcc4 Factura {numero_factura} \u2014 Reserva {numero_reserva}',
+      cuerpo_email: `
+Estimado/a <strong>{nombre_cliente}</strong>:
+
+Le enviamos la factura <strong>{numero_factura}</strong> de su reserva <strong>{numero_reserva}</strong>, emitida con los datos de facturación que ha indicado.
+
+También le adjuntamos la factura rectificativa <strong>{numero_rectificativa}</strong>, que anula la factura <strong>{numero_factura_anterior}</strong>. No tiene que hacer nada con ella: es solo para su registro.
+
+Gracias por viajar con Traslados GC.
+
+Un saludo cordial,
+<strong>El equipo de Traslados GC</strong>
+`,
+      cuerpo_whatsapp: 'Estimado/a *{nombre_cliente}*:\n\nLe enviamos la factura *{numero_factura}* de su reserva *{numero_reserva}*, emitida con los datos de facturación que ha indicado.\n\nTambién le adjuntamos la factura rectificativa *{numero_rectificativa}*, que anula la factura *{numero_factura_anterior}*. No tiene que hacer nada con ella: es solo para su registro.\n\nGracias por viajar con Traslados GC.\n\nUn saludo cordial,\n*El equipo de Traslados GC*' },
     { clave: 'cliente_comunicacion_masiva', nombre: 'Comunicaci\u00f3n masiva (a clientes)', categoria: 'cliente',
       asunto_email: '{asunto_libre}',
       cuerpo_email: `
@@ -14149,7 +14170,7 @@ app.get('/admin/reservas/:id', requireAdmin, asyncHandler(async (req, res) => {
   // (10/12/2026) Lo que apuntó el chofer al terminar (revisado por el equipo si se cambió) y su factura
   const cierreQ = await pool.query('SELECT importe_taximetro, extras, conceptos, total_cobrado FROM cierres_servicio WHERE reserva_id = $1', [req.params.id]);
   reserva.cierre = cierreQ.rows[0] || null;
-  const facQ = await pool.query('SELECT numero_factura, generada_en FROM facturas WHERE reserva_id = $1 ORDER BY generada_en ASC LIMIT 1', [req.params.id]);
+  const facQ = await pool.query(`SELECT numero_factura, generada_en FROM facturas WHERE reserva_id = $1 AND COALESCE(tipo, 'factura') = 'factura' AND anulada_por_id IS NULL ORDER BY generada_en DESC LIMIT 1`, [req.params.id]);
   reserva.factura_numero = facQ.rows.length ? facQ.rows[0].numero_factura : null;
   reserva.factura_fecha = facQ.rows.length ? facQ.rows[0].generada_en : null;
   // Idioma del portal del cliente (en el que se le escribe desde el Admin)
@@ -16492,6 +16513,12 @@ async function obtenerPlantilla(clave, vars, lang) {
   }
 }
 
+// (13/12/2026) Enlace de descarga (WhatsApp) de UNA factura concreta: lleva también su firma propia
+function urlDocFactura(reservaId, facturaId, nombreDoc) {
+  return BASE_URL + '/factura-descarga/' + reservaId + '/' + firmarFactura(reservaId) + '/' + encodeURIComponent(nombreDoc) +
+    '?f=' + facturaId + '&ff=' + firmarFactura('doc-' + facturaId);
+}
+
 function firmarFactura(reservaId) {
   return crypto.createHmac('sha256', process.env.SESSION_SECRET || 'cambia-este-secreto')
     .update('factura-' + String(reservaId)).digest('hex').slice(0, 20);
@@ -16501,7 +16528,13 @@ app.get('/factura-descarga/:id/:firma/:nombre?', asyncHandler(async (req, res) =
   if (req.params.firma !== firmarFactura(req.params.id)) {
     return res.status(403).send('Enlace no válido o caducado.');
   }
-  const resultado = await generarFacturaPDF(req.params.id, 'cliente');
+  // (13/12/2026) ?f=<factura>&ff=<firma>: una factura concreta (p. ej. la rectificativa). Sin ella, la vigente de la reserva.
+  let facturaIdDoc = null;
+  if (req.query.f) {
+    if (req.query.ff !== firmarFactura('doc-' + req.query.f)) return res.status(403).send('Enlace no válido o caducado.');
+    facturaIdDoc = parseInt(req.query.f, 10);
+  }
+  const resultado = await generarFacturaPDF(req.params.id, 'cliente', facturaIdDoc);
   if (!resultado) return res.status(404).send('Factura no disponible.');
   const nombreArchivo = req.params.nombre || 'factura-' + (resultado.numero_reserva || req.params.id) + '.pdf';
   // Nombre con letras de cualquier idioma: forma estándar filename*=UTF-8''…
@@ -20439,7 +20472,9 @@ function palabraArchivoFactura(lang) {
 
 // lang: idioma del PDF. Sin indicar = español (descarga del Admin, contabilidad).
 // 'cliente' = el idioma de la reserva. Textos en Admin → Idiomas → Textos de interfaz → fila "Factura (PDF)".
-async function generarFacturaPDF(reservaId, lang) {
+// (13/12/2026) facturaId: una factura concreta (p. ej. la rectificativa o una anulada). Sin él, la factura VIGENTE
+// de la reserva (la que no está anulada; si se rehízo, la nueva).
+async function generarFacturaPDF(reservaId, lang, facturaId) {
   const reservaQ = await pool.query(
     `SELECT r.*, cv.nombre AS categoria_nombre
      FROM reservas r
@@ -20463,11 +20498,17 @@ async function generarFacturaPDF(reservaId, lang) {
 
   // (10/12/2026) La factura ya NO se crea aquí: solo se dibuja una factura ya emitida
   // (Admin → Facturación → «🧾 Facturas por emitir» → «✅ Emitir factura»). Sin factura emitida, no hay PDF.
-  const facturaExistente = await pool.query(
-    'SELECT id, numero_factura, generada_en, importe_total, destinatario, lineas, desglose_igic FROM facturas WHERE reserva_id = $1 ORDER BY generada_en ASC LIMIT 1', [reservaId]
-  );
+  const facturaExistente = facturaId
+    ? await pool.query('SELECT * FROM facturas WHERE id = $1 AND reserva_id = $2', [facturaId, reservaId])
+    : await pool.query(
+      `SELECT * FROM facturas WHERE reserva_id = $1 AND COALESCE(tipo, 'factura') = 'factura' AND anulada_por_id IS NULL
+        ORDER BY generada_en DESC LIMIT 1`, [reservaId]);
   if (!facturaExistente.rows.length) return null;
   const facNueva = facturaExistente.rows[0].lineas ? facturaExistente.rows[0] : null;
+  if (facNueva && facNueva.tipo === 'rectificativa' && facNueva.rectifica_id) {
+    const _o = await pool.query('SELECT numero_factura, generada_en FROM facturas WHERE id = $1', [facNueva.rectifica_id]);
+    facNueva._original = _o.rows[0] || null;
+  }
 
   // Conceptos extra añadidos manualmente desde el admin
   let conceptosExtra = [];
@@ -20492,7 +20533,8 @@ async function generarFacturaPDF(reservaId, lang) {
   const rutaTexto = ((await traducirLugarCliente(r.origen, _lang)) || '—') + ' → ' + ((await traducirLugarCliente(r.destino, _lang)) || '—');
   const categoriaTexto = (await traducirCategoriaCliente(r.categoria_nombre, _lang)) || '—';
   // (10/12/2026) Importes con el formato del idioma (62,40 € en español; 62.40 € en inglés)
-  const eurosFac = function (n) { return new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + ' €'; };
+  // (13/12/2026) En la rectificativa los importes van en negativo: con el signo menos tipográfico «−»
+  const eurosFac = function (n) { return new Intl.NumberFormat(LOCALE_CLIENTE[_lang] || 'es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n).replace(/^-/, '\u2212') + ' €'; };
   const nombreExtra = function(e) {
     if (_lang === 'es') return e.nombre;
     const t = obtenerTexto('extra_web_' + e.extra_id, _lang);
@@ -20554,12 +20596,19 @@ async function generarFacturaPDF(reservaId, lang) {
 
     // Título factura
     y += 6;
-    doc.fontSize(20).font(FUENTE_NEGRITA).fillColor('#C1502E').text(tf('fac_titulo'), 50, y, { align: 'center', width: W }); y += 30;
+    const esRect = facNueva && facNueva.tipo === 'rectificativa';
+    doc.fontSize(20).font(FUENTE_NEGRITA).fillColor('#C1502E').text(tf(esRect ? 'fac_titulo_rectificativa' : 'fac_titulo'), 50, y, { align: 'center', width: W }); y += 30;
     separador();
 
     // Datos factura
     lineaDoble(tf('fac_numero'), numeroFactura);
     lineaDoble(tf('fac_fecha'), fechaFactura);
+    if (esRect && facNueva._original) {
+      // (13/12/2026) Lo que pide la ley en la rectificativa: qué factura rectifica (número y fecha) y el motivo
+      const fOrig = new Date(facNueva._original.generada_en).toLocaleDateString(LOCALE_CLIENTE[_lang] || 'es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Atlantic/Canary' });
+      lineaDoble(tf('fac_rectificada'), facNueva._original.numero_factura + ', ' + tf('fac_rectificada_del') + ' ' + fOrig);
+      lineaDoble(tf('fac_motivo'), tf('fac_motivo_datos_cliente'));
+    }
     separador();
 
     // Datos cliente
@@ -20671,11 +20720,17 @@ app.post('/admin/facturacion', requireAdmin, asyncHandler(async (req, res) => {
 // ─── Admin: listar facturas emitidas ─────────────────────────────────────────
 app.get('/admin/facturas', requireAdmin, asyncHandler(async (req, res) => {
   const pnr = req.query.pnr ? req.query.pnr.trim() : null;
+  // (13/12/2026) Con el enlace entre facturas («🔄 Rehacer factura»): tipo, a cuál rectifica, cuál la anula y a cuál sustituye
   let query = `
     SELECT f.id, f.numero_factura, f.importe_total, f.generada_en,
-           f.reserva_id, r.numero_reserva, r.nombre_cliente, r.email_cliente, f.emails_envio, f.destinatario
+           f.reserva_id, r.numero_reserva, r.nombre_cliente, r.email_cliente, f.emails_envio, f.destinatario,
+           COALESCE(f.tipo, 'factura') AS tipo, (f.lineas IS NOT NULL) AS con_copia,
+           fr.numero_factura AS rectifica_numero, fa.numero_factura AS anulada_por_numero, fs.numero_factura AS sustituye_numero
     FROM facturas f
     JOIN reservas r ON r.id = f.reserva_id
+    LEFT JOIN facturas fr ON fr.id = f.rectifica_id
+    LEFT JOIN facturas fa ON fa.id = f.anulada_por_id
+    LEFT JOIN facturas fs ON fs.id = f.sustituye_id
     WHERE r.estado != 'cancelada'
   `;
   const params = [];
@@ -20683,7 +20738,7 @@ app.get('/admin/facturas', requireAdmin, asyncHandler(async (req, res) => {
     params.push('%' + pnr + '%');
     query += ' AND r.numero_reserva ILIKE $1';
   }
-  query += ' ORDER BY f.generada_en DESC';
+  query += ' ORDER BY f.generada_en DESC, f.id DESC';
   const result = await pool.query(query, params);
   res.json({ facturas: result.rows });
 }));
@@ -20926,7 +20981,7 @@ async function enviarFacturaCliente(facturaId, emailDestino) {
   const emailsFinal = (emailDestino || factura.emails_envio || r.email_cliente || '').split(',').map(function (e) { return e.trim(); }).filter(Boolean);
   if (!emailsFinal.length) return { ok: false, status: 400, error: 'No hay email de destino.' };
 
-  const resultado = await generarFacturaPDF(factura.reserva_id, 'cliente');
+  const resultado = await generarFacturaPDF(factura.reserva_id, 'cliente', factura.id);
   if (!resultado) return { ok: false, status: 500, error: 'Error generando la factura.' };
 
   const _pf = await obtenerPlantilla('cliente_factura', {
@@ -20947,9 +21002,8 @@ async function enviarFacturaCliente(facturaId, emailDestino) {
   // WhatsApp al cliente con la factura (igual que "Reenviar factura")
   if (r.telefono_cliente) {
     try {
-      const firma = firmarFactura(factura.reserva_id);
       const nombreDoc = `${palabraArchivoFactura(r.lang_cliente)}-${archivoNum(factura.numero_factura)}.pdf`;
-      const urlDoc = `${BASE_URL}/factura-descarga/${factura.reserva_id}/${firma}/${encodeURIComponent(nombreDoc)}`;
+      const urlDoc = urlDocFactura(factura.reserva_id, factura.id, nombreDoc);
       const textoWa = (_pf && _pf.whatsapp) || `Hola, ${r.nombre_cliente} 👋\n\nTe adjuntamos la factura ${factura.numero_factura} de tu reserva ${r.numero_reserva}.\n\nGracias por viajar con Traslados GC.`;
       await pool.query(
         'INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1, $2, $3, $4)',
@@ -20959,6 +21013,170 @@ async function enviarFacturaCliente(facturaId, emailDestino) {
   }
   return { ok: true, emails: emailsFinal };
 }
+
+// ─── (13/12/2026) PASO 5: «🔄 REHACER FACTURA» (FACTURA RECTIFICATIVA + FACTURA NUEVA) ───────────
+// Se usa cuando el cliente corrige sus datos de facturación en «Mis datos» después de emitida la factura.
+// El programa: 1) hace la rectificativa (serie de rectificativas), que anula la original: mismas líneas y
+// mismo IGIC en negativo, con el número y la fecha de la original y el motivo; 2) hace la factura nueva
+// (serie del cliente) con las mismas líneas y los datos de «Mis datos» de hoy; 3) enlaza las tres;
+// 4) envía la nueva y la rectificativa juntas (plantilla «Factura rehecha (al cliente)»).
+// Una anulada no se rehace otra vez; si la nueva tiene un error, se rehace la nueva.
+const MOTIVO_RECTIFICATIVA_DATOS = 'datos_cliente';
+
+// El número que saldrá si se emite ahora, SIN reservarlo (para enseñarlo en la ventana)
+async function proximoNumeroSerie(tipo) {
+  const anio = anioCanarias();
+  const r = (await pool.query('SELECT serie, anio, num_siguiente FROM series_facturacion WHERE tipo = $1', [tipo])).rows[0];
+  if (!r) return null;
+  let num = (parseInt(r.anio, 10) === anio) ? parseInt(r.num_siguiente, 10) : 1;
+  for (let i = 0; i < 1000; i++, num++) {
+    const n = formatoNumeroSerie(r.serie, anio, num);
+    const existe = await pool.query(
+      `SELECT 1 FROM facturas WHERE numero_factura = $1
+       UNION ALL SELECT 1 FROM contab_facturas_comision WHERE numero_factura = $1
+       UNION ALL SELECT 1 FROM contab_notas_retencion WHERE numero_nota = $1 LIMIT 1`, [n]);
+    if (!existe.rows.length) return n;
+  }
+  return null;
+}
+
+// Por qué una factura no se puede rehacer (null si se puede)
+function motivoNoRehacer(f) {
+  if (!f) return 'Factura no encontrada.';
+  if ((f.tipo || 'factura') !== 'factura') return 'Una factura rectificativa no se rehace.';
+  if (f.anulada_por_id) return 'Esta factura ya está anulada. Si hay que corregir algo, se rehace la factura que la sustituye.';
+  if (!f.lineas) return 'Esta factura es anterior al sistema nuevo de facturas (no guarda sus líneas) y no se puede rehacer. Es de prueba: se borra antes de salir online.';
+  return null;
+}
+
+const negativo2 = function (v) { const n = redondear2(-(parseFloat(v) || 0)); return n === 0 ? 0 : n; };
+
+// Ventana «🔄 Rehacer factura»: lo que se va a hacer, antes de hacerlo
+app.get('/admin/facturas/:id/rehacer', requireAdmin, asyncHandler(async (req, res) => {
+  const f = (await pool.query('SELECT * FROM facturas WHERE id = $1', [req.params.id])).rows[0];
+  const no = motivoNoRehacer(f);
+  if (no) return res.status(400).json({ error: no });
+  const r = (await pool.query('SELECT * FROM reservas WHERE id = $1', [f.reserva_id])).rows[0];
+  if (!r) return res.status(404).json({ error: 'Reserva no encontrada.' });
+  const dest = await destinatarioFactura(r);
+  res.json({
+    factura: { id: f.id, numero_factura: f.numero_factura, importe_total: parseFloat(f.importe_total), numero_reserva: r.numero_reserva },
+    destinatario: dest.destinatario, emails: dest.emails,
+    numero_rectificativa: await proximoNumeroSerie('rectificativa'),
+    numero_nueva: await proximoNumeroSerie('cliente')
+  });
+}));
+
+// «🔄 Rehacer factura»: hace la rectificativa y la nueva, las enlaza y las envía
+app.post('/admin/facturas/:id/rehacer', requireAdmin, asyncHandler(async (req, res) => {
+  const facturaId = parseInt(req.params.id, 10);
+  const client = await pool.connect();
+  let rectId, nuevaId, numRect, numNueva, numOriginal;
+  try {
+    await client.query('BEGIN');
+    // Una sola a la vez: si se pulsa dos veces, la segunda espera y ve que ya está anulada
+    const f = (await client.query('SELECT * FROM facturas WHERE id = $1 FOR UPDATE', [facturaId])).rows[0];
+    const no = motivoNoRehacer(f);
+    if (no) { await client.query('ROLLBACK'); return res.status(400).json({ error: no }); }
+    const r = (await client.query('SELECT * FROM reservas WHERE id = $1', [f.reserva_id])).rows[0];
+    if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Reserva no encontrada.' }); }
+    numOriginal = f.numero_factura;
+    const lineas = f.lineas || [];
+    const desglose = f.desglose_igic || [];
+    // 1) Rectificativa: copia de la original (mismo destinatario y emails) con los importes en negativo
+    const lineasNeg = lineas.map(function (l) { return Object.assign({}, l, { importe: negativo2(l.importe) }); });
+    const desgloseNeg = desglose.map(function (d) { return Object.assign({}, d, { base: negativo2(d.base), cuota: negativo2(d.cuota) }); });
+    numRect = await siguienteNumeroSerie('rectificativa');
+    rectId = (await client.query(
+      `INSERT INTO facturas (reserva_id, numero_factura, importe_total, destinatario, lineas, desglose_igic, emails_envio, tipo, rectifica_id, motivo)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, 'rectificativa', $8, $9) RETURNING id`,
+      [f.reserva_id, numRect, negativo2(f.importe_total), JSON.stringify(f.destinatario), JSON.stringify(lineasNeg), JSON.stringify(desgloseNeg),
+       f.emails_envio, f.id, MOTIVO_RECTIFICATIVA_DATOS])).rows[0].id;
+    // 2) Factura nueva: mismas líneas e IGIC; los datos del cliente de hoy («Mis datos»)
+    const dest = await destinatarioFactura(r, client);
+    numNueva = await siguienteNumeroSerie('cliente');
+    nuevaId = (await client.query(
+      `INSERT INTO facturas (reserva_id, numero_factura, importe_total, destinatario, lineas, desglose_igic, emails_envio, tipo, sustituye_id,
+                             comision_cobrada, fecha_cobro_comision, forma_cobro_comision, comision_importe)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, 'factura', $8, $9, $10, $11, $12) RETURNING id`,
+      [f.reserva_id, numNueva, f.importe_total, JSON.stringify(dest.destinatario), JSON.stringify(lineas), JSON.stringify(desglose),
+       dest.emails.join(','), f.id, !!f.comision_cobrada, f.fecha_cobro_comision || null, f.forma_cobro_comision || null, f.comision_importe])).rows[0].id;
+    // 3) Enlace: la original queda anulada por la rectificativa
+    await client.query('UPDATE facturas SET anulada_por_id = $1 WHERE id = $2', [rectId, f.id]);
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (e2) {}
+    throw e;
+  } finally {
+    client.release();
+  }
+  // 4) Envío de las dos juntas; si falla, quedan hechas y se pueden enviar con «📧 Enviar»
+  let envio;
+  try { envio = await enviarFacturaRehecha(nuevaId, rectId); } catch (e) { envio = { ok: false, error: e.message }; }
+  res.json({ ok: true, numero_rectificativa: numRect, numero_nueva: numNueva, numero_anterior: numOriginal,
+    enviada: !!(envio && envio.ok), emails: (envio && envio.emails) || [], error_envio: envio && !envio.ok ? envio.error : null });
+}));
+
+// Envía la factura nueva y la rectificativa en el mismo email (y por WhatsApp, una detrás de otra)
+async function enviarFacturaRehecha(nuevaId, rectId) {
+  const nueva = (await pool.query('SELECT * FROM facturas WHERE id = $1', [nuevaId])).rows[0];
+  const rect = (await pool.query('SELECT * FROM facturas WHERE id = $1', [rectId])).rows[0];
+  if (!nueva || !rect) return { ok: false, error: 'Factura no encontrada.' };
+  const original = (await pool.query('SELECT numero_factura FROM facturas WHERE id = $1', [rect.rectifica_id])).rows[0] || {};
+  const r = (await pool.query('SELECT * FROM reservas WHERE id = $1', [nueva.reserva_id])).rows[0];
+  if (!r) return { ok: false, error: 'Reserva no encontrada.' };
+  // A los emails de la nueva y, si eran otros, también a los de la original (la rectificativa es de ese destinatario)
+  const emails = [];
+  ((nueva.emails_envio || '') + ',' + (rect.emails_envio || '') + ',' + (r.email_cliente || '')).split(',').forEach(function (e) {
+    e = e.trim(); if (e && emails.map(function (x) { return x.toLowerCase(); }).indexOf(e.toLowerCase()) === -1) emails.push(e);
+  });
+  if (!emails.length) return { ok: false, error: 'No hay email de destino.' };
+  const pdfNueva = await generarFacturaPDF(nueva.reserva_id, 'cliente', nueva.id);
+  const pdfRect = await generarFacturaPDF(rect.reserva_id, 'cliente', rect.id);
+  if (!pdfNueva || !pdfRect) return { ok: false, error: 'Error generando las facturas.' };
+  const lang = r.lang_cliente || 'es';
+  const _pf = await obtenerPlantilla('cliente_factura_rehecha', {
+    nombre_cliente: r.nombre_cliente,
+    numero_reserva: r.numero_reserva,
+    numero_factura: nueva.numero_factura,
+    numero_rectificativa: rect.numero_factura,
+    numero_factura_anterior: original.numero_factura || '',
+    origen: r.origen || '—',
+    destino: r.destino || '—',
+    fecha: fechaCliente(r.fecha, lang),
+    hora: r.hora ? r.hora.slice(0, 5) : '—'
+  }, lang);
+  const nombreNueva = palabraArchivoFactura(lang) + '-' + archivoNum(nueva.numero_factura) + '.pdf';
+  const nombreRect = palabraArchivoFactura(lang) + '-' + archivoNum(rect.numero_factura) + '.pdf';
+  for (const to of emails) await enviarEmailConAdjunto({
+    to: to,
+    subject: (_pf && _pf.asunto) || ('📄 Factura ' + nueva.numero_factura + ' — Reserva ' + r.numero_reserva),
+    html: plantillaEmail((_pf && _pf.email) || ('<p>Estimado/a <strong>' + r.nombre_cliente + '</strong>:</p><p>Le enviamos la factura <strong>' + nueva.numero_factura + '</strong> de su reserva <strong>' + r.numero_reserva + '</strong>, emitida con los datos de facturación que ha indicado.</p><p>También le adjuntamos la factura rectificativa <strong>' + rect.numero_factura + '</strong>, que anula la factura <strong>' + (original.numero_factura || '') + '</strong>. No tiene que hacer nada con ella: es solo para su registro.</p><p>Gracias por viajar con Traslados GC.</p>')),
+    adjuntos: [{ filename: nombreNueva, content: pdfNueva.buffer }, { filename: nombreRect, content: pdfRect.buffer }]
+  });
+  if (r.telefono_cliente) {
+    try {
+      const textoWa = (_pf && _pf.whatsapp) || ('Estimado/a ' + r.nombre_cliente + ':\n\nLe enviamos la factura ' + nueva.numero_factura + ' de su reserva ' + r.numero_reserva + ' y la factura rectificativa ' + rect.numero_factura + ', que anula la factura ' + (original.numero_factura || '') + '.\n\nGracias por viajar con Traslados GC.');
+      await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1, $2, $3, $4)',
+        [r.telefono_cliente, textoWa, urlDocFactura(nueva.reserva_id, nueva.id, nombreNueva), nombreNueva]);
+      // La rectificativa, justo detrás, solo con su número
+      await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1, $2, $3, $4)',
+        [r.telefono_cliente, '📄 ' + rect.numero_factura, urlDocFactura(rect.reserva_id, rect.id, nombreRect), nombreRect]);
+    } catch (e) { console.warn('Error encolando WhatsApp factura rehecha:', e.message); }
+  }
+  return { ok: true, emails: emails };
+}
+
+// Admin: descargar UNA factura concreta (la lista «📄 Facturas emitidas»: original, rectificativa o nueva)
+app.get('/admin/facturas/:id/pdf', requireAdmin, asyncHandler(async (req, res) => {
+  const f = (await pool.query('SELECT id, reserva_id, numero_factura FROM facturas WHERE id = $1', [req.params.id])).rows[0];
+  if (!f) return res.status(404).json({ error: 'Factura no encontrada.' });
+  const pdf = await generarFacturaPDF(f.reserva_id, 'es', f.id);
+  if (!pdf) return res.status(404).json({ error: 'Factura no disponible.' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'attachment; filename="factura-' + archivoNum(f.numero_factura) + '.pdf"');
+  res.send(pdf.buffer);
+}));
 
 app.post('/admin/facturas/:id/enviar', requireAdmin, asyncHandler(async (req, res) => {
   const emailDestino = (req.body.email_destino || req.body.email || '').trim() || null;
@@ -22420,6 +22638,7 @@ const VARIABLES_PLANTILLAS = {
   cliente_en_gestion:            { email: _V6, wa: _V6 },
   cliente_enlace_pago:           { email: _V6.concat(['importe', 'url_pago', 'boton_pago']), wa: _V6.concat(['importe', 'url_pago', 'url_corta']) },
   cliente_factura:               { email: _V6.concat(['numero_factura']), wa: _V6.concat(['numero_factura']) },
+  cliente_factura_rehecha:       { email: _V6.concat(['numero_factura', 'numero_rectificativa', 'numero_factura_anterior']), wa: _V6.concat(['numero_factura', 'numero_rectificativa', 'numero_factura_anterior']) },
   cliente_mensaje_admin:         { email: _V6.concat(['mensaje', 'url_portal']), wa: _V6.concat(['mensaje', 'url_portal']) },
   cliente_modificacion_aprobada: { email: ['nombre_cliente', 'numero_reserva', 'resumen', 'url_portal'], wa: ['nombre_cliente', 'numero_reserva', 'resumen', 'url_portal'] },
   cliente_precio_negativa:       { email: ['origen', 'destino', 'detalles'], wa: null },
@@ -23726,7 +23945,7 @@ var _promesaInitContab = initContabilidad().catch(function(e) { console.error('i
 // GET comisiones — basado en facturas existentes
 app.get('/admin/contabilidad/comisiones', requireAdmin, asyncHandler(async function(req, res) {
   var { desde, hasta, estado } = req.query;
-  var conditions = ["r.estado != 'cancelada'"];
+  var conditions = ["r.estado != 'cancelada'", "COALESCE(f.tipo, 'factura') = 'factura'", "f.anulada_por_id IS NULL"]; // (13/12/2026) sin rectificativas ni anuladas
   var vals = [];
   if (desde)  { vals.push(desde);  conditions.push('f.generada_en::date >= $' + vals.length); }
   if (hasta)  { vals.push(hasta);  conditions.push('f.generada_en::date <= $' + vals.length); }
@@ -24169,7 +24388,7 @@ app.get('/admin/contabilidad/resumen', requireAdmin, asyncHandler(async function
     `SELECT COALESCE(SUM(COALESCE(f.comision_importe, cfg.comision_por_defecto, 0)),0) AS total
      FROM facturas f JOIN reservas r ON r.id=f.reserva_id
      CROSS JOIN (SELECT COALESCE(comision_por_defecto,0) AS comision_por_defecto FROM contab_config_fiscal WHERE id=1) cfg
-     WHERE f.comision_cobrada=TRUE AND r.estado!='cancelada' AND f.fecha_cobro_comision BETWEEN $1 AND $2`,
+     WHERE COALESCE(f.tipo, 'factura')='factura' AND f.anulada_por_id IS NULL AND f.comision_cobrada=TRUE AND r.estado!='cancelada' AND f.fecha_cobro_comision BETWEEN $1 AND $2`,
     [desde, hasta]
   );
   var rDep = await pool.query(
@@ -24337,6 +24556,11 @@ async function initSeriesEIgic() {
     ALTER TABLE facturas ADD COLUMN IF NOT EXISTS lineas JSONB;
     ALTER TABLE facturas ADD COLUMN IF NOT EXISTS desglose_igic JSONB;
     ALTER TABLE facturas ADD COLUMN IF NOT EXISTS emails_envio TEXT;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'factura';
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS rectifica_id INT;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS sustituye_id INT;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS anulada_por_id INT;
+    ALTER TABLE facturas ADD COLUMN IF NOT EXISTS motivo TEXT;
   `);
   // Un extra sin IGIC elegido lleva el del traslado (por defecto, General)
   await pool.query('UPDATE extras SET igic_tipo_id = (SELECT igic_traslado_id FROM contab_config_fiscal WHERE id=1) WHERE igic_tipo_id IS NULL');
@@ -24482,7 +24706,7 @@ app.get('/admin/contabilidad/exportar/comisiones', requireAdmin, asyncHandler(as
      FROM facturas f JOIN reservas r ON r.id=f.reserva_id
      LEFT JOIN conductores co ON co.id=r.conductor_id
      CROSS JOIN (SELECT COALESCE(comision_por_defecto,0) AS comision_por_defecto FROM contab_config_fiscal WHERE id=1) cfg
-     WHERE r.estado!='cancelada' AND f.comision_cobrada=TRUE AND f.fecha_cobro_comision BETWEEN $1 AND $2
+     WHERE COALESCE(f.tipo, 'factura')='factura' AND f.anulada_por_id IS NULL AND r.estado!='cancelada' AND f.comision_cobrada=TRUE AND f.fecha_cobro_comision BETWEEN $1 AND $2
      ORDER BY f.fecha_cobro_comision`,
     [desde, hasta]
   );
