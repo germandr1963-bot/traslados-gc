@@ -4062,9 +4062,9 @@ Pulsa el botón para crear una nueva contraseña:
       cuerpo_email: '{"nombre":"Traslados GC","subtitulo":"Gran Canaria","colorCabecera":"#2c2c2c","colorNombre":"#d4956a","pie":"Traslados GC \u00b7 Gran Canaria"}',
       cuerpo_whatsapp: null },
     // ── Mensajes al chofer e internos (30/09/2026): antes estaban fijos en el programa. Solo en español. ──
-    { clave: 'chofer_aviso_reserva', nombre: 'Aviso de servicio nuevo (a los choferes)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: '🚖 *Nuevo traslado disponible*\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.' },
-    { clave: 'chofer_aviso_reasignacion', nombre: 'Servicio a reasignar (a los choferes)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: '🔄 *SERVICIO A REASIGNAR*\n_Un compañero no puede hacer este servicio._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.' },
-    { clave: 'chofer_servicio_asignado', nombre: 'Servicio asignado en sustitución (al chofer nuevo)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\n✅ *Servicio asignado*\n_Se te asigna este servicio en sustitución de un compañero._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n🌐 *Idioma del cliente:* {idioma}\n\nRevisa todos los detalles en tu panel. El cartel de recogida te llegará cuando el cliente haya pagado el depósito.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
+    { clave: 'chofer_aviso_reserva', nombre: 'Aviso de servicio nuevo (a los choferes)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: '🚖 *Nuevo traslado disponible*\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.' },
+    { clave: 'chofer_aviso_reasignacion', nombre: 'Servicio a reasignar (a los choferes)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: '🔄 *SERVICIO A REASIGNAR*\n_Un compañero no puede hacer este servicio._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.' },
+    { clave: 'chofer_servicio_asignado', nombre: 'Servicio asignado en sustitución (al chofer nuevo)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\n✅ *Servicio asignado*\n_Se te asigna este servicio en sustitución de un compañero._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n🌐 *Idioma del cliente:* {idioma}\n\nRevisa todos los detalles en tu panel. El cartel de recogida te llegará cuando el cliente haya pagado el depósito.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     { clave: 'chofer_servicio_reasignado', nombre: 'Servicio reasignado a otro compañero (al chofer anterior)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Servicio reasignado*\n_Este servicio se ha asignado a otro compañero. Ya no tienes que hacerlo._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nQueda liberado de tu agenda. Gracias.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     // (16/11/2026) Asistencia especial retirada por el cliente (al chofer asignado, o al que acepta después)
     // (17/11/2026) Asistencia especial añadida por el cliente desde su portal (al chofer ya asignado)
@@ -4234,6 +4234,22 @@ Los WhatsApp que esperaban en la cola están saliendo.`,
       console.log('Asistencia especial en plantillas del chofer: ' + (ra.rows.map(x => x.clave).join(', ') || 'ninguna (revisar el texto de «Pasajeros»)'));
     }
   } catch (e) { console.warn('Asistencia especial en plantillas del chofer:', e.message); }
+  // (13/12/2026) Extras del cliente en el aviso al chofer: la variable {extras} se añade UNA sola vez a las 3
+  // plantillas del chofer ya guardadas, detrás de «Pasajeros». Si Germán la quita o la mueve, no se vuelve a poner.
+  try {
+    const hechaEx = await pool.query(`SELECT 1 FROM migraciones_datos WHERE clave = 'extras_chofer_20261213'`);
+    if (!hechaEx.rows.length) {
+      const rx = await pool.query(
+        `UPDATE plantillas_comunicacion
+            SET cuerpo_whatsapp = replace(cuerpo_whatsapp, '👥 *Pasajeros:* {pasajeros}', '👥 *Pasajeros:* {pasajeros}{extras}')
+          WHERE clave IN ('chofer_aviso_reserva', 'chofer_aviso_reasignacion', 'chofer_servicio_asignado')
+            AND cuerpo_whatsapp LIKE '%👥 *Pasajeros:* {pasajeros}%'
+            AND cuerpo_whatsapp NOT LIKE '%{extras}%'
+          RETURNING clave`);
+      if (rx.rows.length) await pool.query(`INSERT INTO migraciones_datos (clave) VALUES ('extras_chofer_20261213') ON CONFLICT DO NOTHING`);
+      console.log('Extras en plantillas del chofer: ' + (rx.rows.map(x => x.clave).join(', ') || 'ninguna (revisar el texto de «Pasajeros»)'));
+    }
+  } catch (e) { console.warn('Extras en plantillas del chofer:', e.message); }
 
   // ─── Frases que van DENTRO de los emails y WhatsApp al cliente ─────────────
   // (botones, avisos, etiquetas). El español se edita en Admin → Comunicaciones
@@ -14506,9 +14522,9 @@ async function asignarChoferAReserva(reservaIdParam, conductor_id, motivo) {
 // Respaldo de las plantillas de chofer (30/09/2026): el MISMO texto y los mismos iconos que en
 // Admin → Comunicaciones → Chofer. Solo se usa si la plantilla no existe o está desactivada.
 const RESPALDO_PLANTILLAS_CHOFER = {
-  chofer_aviso_reserva: '🚖 *Nuevo traslado disponible*\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.',
-  chofer_aviso_reasignacion: '🔄 *SERVICIO A REASIGNAR*\n_Un compañero no puede hacer este servicio._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.',
-  chofer_servicio_asignado: 'Hola, *{nombre_chofer}* 👋\n\n✅ *Servicio asignado*\n_Se te asigna este servicio en sustitución de un compañero._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n👥 *Pasajeros:* {pasajeros}{asistencia_especial}\n🌐 *Idioma del cliente:* {idioma}\n\nRevisa todos los detalles en tu panel. El cartel de recogida te llegará cuando el cliente haya pagado el depósito.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
+  chofer_aviso_reserva: '🚖 *Nuevo traslado disponible*\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.',
+  chofer_aviso_reasignacion: '🔄 *SERVICIO A REASIGNAR*\n_Un compañero no puede hacer este servicio._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.',
+  chofer_servicio_asignado: 'Hola, *{nombre_chofer}* 👋\n\n✅ *Servicio asignado*\n_Se te asigna este servicio en sustitución de un compañero._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n🌐 *Idioma del cliente:* {idioma}\n\nRevisa todos los detalles en tu panel. El cartel de recogida te llegará cuando el cliente haya pagado el depósito.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_servicio_reasignado: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Servicio reasignado*\n_Este servicio se ha asignado a otro compañero. Ya no tienes que hacerlo._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nQueda liberado de tu agenda. Gracias.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_asistencia_anadida: 'Hola, *{nombre_chofer}* 👋\n\n⚠️ *Asistencia especial añadida*\n_El cliente ha añadido asistencia especial a este servicio. El servicio sigue igual; verás el detalle en tu portal, en los datos de la reserva._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_asistencia_retirada: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Asistencia especial retirada*\n_El servicio NO se ha cancelado: sigue en pie y sigue siendo tuyo. Solo se ha retirado la asistencia especial que había pedido el cliente; ya no tienes que tenerla en cuenta._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
@@ -14534,6 +14550,27 @@ const RESPALDO_PLANTILLAS_CHOFER = {
 // dato de salud, solo en su portal). Empieza por un salto de línea para ir debajo de «Pasajeros»; si la
 // reserva no lleva asistencia (o ya se borró al terminar el viaje), devuelve '' y el mensaje sale como siempre.
 const LINEA_ASISTENCIA_CHOFER = '\n⚠️ *Asistencia especial:* este servicio requiere atención especial al pasajero. Verás el detalle en tu portal, en los datos de la reserva.';
+// (13/12/2026) Extras del cliente para los WhatsApp del chofer, para que los vea ANTES de aceptar (p. ej. si se le
+// rompió la silla de bebé y no lo cambió en «🧩 Mis extras», lo ve y responde NO). Empieza por un salto de línea
+// para ir debajo de «Pasajeros»; si la reserva no lleva extras, devuelve '' y el mensaje sale como siempre.
+async function lineaExtrasChofer(numeroReserva) {
+  try {
+    const q = await pool.query(
+      `SELECT e.nombre, COUNT(*)::int AS cantidad, SUM(re.precio_en_reserva) AS importe
+         FROM reservas r JOIN reservas_extras re ON re.reserva_id = r.id JOIN extras e ON e.id = re.extra_id
+        WHERE r.numero_reserva = $1
+        GROUP BY e.id, e.nombre, e.bloque, e.orden ORDER BY e.bloque, e.orden, e.id`, [numeroReserva]);
+    if (!q.rows.length) return '';
+    return '\n🧳 *Extras del cliente:*' + q.rows.map(function (x) {
+      const imp = parseFloat(x.importe) || 0;
+      return '\n· ' + x.nombre + (x.cantidad > 1 ? ' ×' + x.cantidad : '') + ' _(' +
+        (imp > 0 ? imp.toFixed(2).replace('.', ',') + ' € a cobrar al cliente' : 'incluido') + ')_';
+    }).join('');
+  } catch (e) {
+    console.warn('Extras (línea del chofer):', e.message);
+    return '';
+  }
+}
 async function lineaAsistenciaChofer(numeroReserva) {
   try {
     const q = await pool.query(
@@ -14660,6 +14697,7 @@ async function reasignarChofer(reservaId, nuevoConductorId, causa, desdeAdmin) {
         nombre_chofer: String(nuevo.nombre || '').trim().split(/\s+/)[0], numero_reserva: r.numero_reserva,
         origen: r.origen || '—', destino: r.destino || '—', fecha: fechaTxt, hora: horaTxt,
         pasajeros: r.num_pasajeros || '—', idioma: idioma,
+        extras: await lineaExtrasChofer(r.numero_reserva),
         asistencia_especial: await lineaAsistenciaChofer(r.numero_reserva)
       }, 'Se te ha asignado el servicio ' + r.numero_reserva + ': ' + fechaTxt + ' a las ' + horaTxt + ', ' + ruta + '. Revisa los detalles en tu panel.');
       await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto) VALUES ($1, $2)', [nuevo.telefono, txt]);
@@ -21516,6 +21554,10 @@ app.get('/api/whatsapp/plantilla/:clave', requierePuenteWhatsapp, asyncHandler(a
   if ((req.params.clave === 'chofer_aviso_reserva' || req.params.clave === 'chofer_aviso_reasignacion') && varsPlantilla.asistencia_especial === undefined) {
     varsPlantilla.asistencia_especial = varsPlantilla.numero_reserva ? await lineaAsistenciaChofer(varsPlantilla.numero_reserva) : '';
   }
+  // (13/12/2026) Extras del cliente: puente.js no los envía; el servidor añade las líneas (o nada) al aviso del chofer.
+  if ((req.params.clave === 'chofer_aviso_reserva' || req.params.clave === 'chofer_aviso_reasignacion') && varsPlantilla.extras === undefined) {
+    varsPlantilla.extras = varsPlantilla.numero_reserva ? await lineaExtrasChofer(varsPlantilla.numero_reserva) : '';
+  }
   const resultado = await obtenerPlantilla(req.params.clave, varsPlantilla, lang);
   if (!resultado) return res.json({ ok: false });
   res.json({ ok: true, whatsapp: resultado.whatsapp });
@@ -22633,8 +22675,8 @@ const _VCONF = _V6.concat(['categoria', 'chofer', 'importe_deposito', 'horas_can
 const VARIABLES_PLANTILLAS = {
   // Chofer
   chofer_alta_datos_acceso:      { email: ['nombre_chofer', 'email_chofer', 'password_temporal', 'url_portal', 'horas_validez'], wa: null },
-  chofer_aviso_reserva:          { email: null, wa: ['numero_reserva', 'origen', 'destino', 'fecha', 'hora', 'categoria', 'pasajeros', 'asistencia_especial'] },
-  chofer_aviso_reasignacion:     { email: null, wa: ['numero_reserva', 'origen', 'destino', 'fecha', 'hora', 'categoria', 'pasajeros', 'asistencia_especial'] },
+  chofer_aviso_reserva:          { email: null, wa: ['numero_reserva', 'origen', 'destino', 'fecha', 'hora', 'categoria', 'pasajeros', 'extras', 'asistencia_especial'] },
+  chofer_aviso_reasignacion:     { email: null, wa: ['numero_reserva', 'origen', 'destino', 'fecha', 'hora', 'categoria', 'pasajeros', 'extras', 'asistencia_especial'] },
   chofer_bienvenida:             { email: ['nombre_chofer', 'url_portal'], wa: null },
   chofer_cancelacion:            { email: null, wa: _VCH },
   chofer_cancelacion_no_pago:    { email: ['nombre_chofer', 'numero_reserva', 'origen', 'destino', 'fecha'], wa: ['nombre_chofer', 'numero_reserva', 'origen', 'destino', 'fecha'] },
@@ -22668,7 +22710,7 @@ const VARIABLES_PLANTILLAS = {
   chofer_aviso_cancelada:        { email: null, wa: _VCH },
   chofer_aviso_anulada:          { email: null, wa: _VCH },
   chofer_respuesta_ya_asignada:  { email: null, wa: ['numero_reserva'] },
-  chofer_servicio_asignado:      { email: null, wa: _VCH.concat(['pasajeros', 'idioma', 'asistencia_especial']) },
+  chofer_servicio_asignado:      { email: null, wa: _VCH.concat(['pasajeros', 'extras', 'idioma', 'asistencia_especial']) },
   chofer_servicio_reasignado:    { email: null, wa: _VCH },
   chofer_asistencia_retirada:    { email: null, wa: _VCH },
   chofer_asistencia_anadida:     { email: null, wa: _VCH },
