@@ -11603,8 +11603,8 @@ function abrirDetalleReserva(id, sinScroll) {
       if (eb) eb.value = r.nombre_barco || '';
       if (eha) eha.value = r.hora_atraque ? r.hora_atraque.slice(0,5) : '';
       // (16/12/2026) La dirección va pegada al lugar («Lugar — dirección»): se saca de ahí si no hay otra guardada aparte
-      if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen);
-      if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino);
+      if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen) || (r.origen || '');
+      if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino) || (r.destino || '');
       if (en2) en2.value = r.notas_cliente || '';
 
       // Actualizar badges de emails enviados
@@ -11740,8 +11740,9 @@ function rellenarCamposEdicion(r) {
   if (ehv) ehv.value = r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0,5) : '';
   if (eb) eb.value = r.nombre_barco || '';
   if (eha) eha.value = r.hora_atraque ? r.hora_atraque.slice(0,5) : '';
-  if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen);
-  if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino);
+  // (16/12/2026) En la casilla va lo que escribió o eligió el cliente: su dirección o, si no hay, el lugar (p. ej. el aeropuerto)
+  if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen) || (r.origen || '');
+  if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino) || (r.destino || '');
   if (en2) en2.value = r.notas_cliente || '';
 
   // Cargar categorías en el selector
@@ -11751,7 +11752,9 @@ function rellenarCamposEdicion(r) {
       .then(function(res) { return res.json(); })
       .then(function(d) {
         selCat.innerHTML = '<option value="">— Sin cambiar —</option>';
-        (d.categorias || []).forEach(function(c) {
+        // (16/12/2026) /admin/categorias devuelve la lista directamente (no dentro de «categorias»): antes no salía
+        // ninguna categoría y el selector se quedaba en «— Sin cambiar —»
+        (Array.isArray(d) ? d : (d.categorias || [])).forEach(function(c) {
           var opt = document.createElement('option');
           opt.value = c.id;
           opt.textContent = c.nombre;
