@@ -3356,6 +3356,8 @@ function cargarConductores() {
 
 // (19/11/2026) Alta de choferes en dos pasos — paso 1: imagen de «Alta choferes» y pre-registros
 var imagenAltaNueva = null;
+// (16/12/2026) Dirección pegada al lugar al reservar («Lugar — dirección»): la parte de la dirección (Editar reserva)
+function direccionDentroDeLugarAdmin(lugar) { var t = String(lugar || ''); var i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; }
 function fechaHoraAdmin(t) { return t ? new Date(t).toLocaleString('es-ES', { timeZone: 'Atlantic/Canary', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
 
 function cargarAltaChoferesAdmin() {
@@ -11600,8 +11602,9 @@ function abrirDetalleReserva(id, sinScroll) {
       if (ehv) ehv.value = r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0,5) : '';
       if (eb) eb.value = r.nombre_barco || '';
       if (eha) eha.value = r.hora_atraque ? r.hora_atraque.slice(0,5) : '';
-      if (er) er.value = r.direccion_recogida || '';
-      if (ed) ed.value = r.direccion_destino || '';
+      // (16/12/2026) La dirección va pegada al lugar («Lugar — dirección»): se saca de ahí si no hay otra guardada aparte
+      if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen);
+      if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino);
       if (en2) en2.value = r.notas_cliente || '';
 
       // Actualizar badges de emails enviados
@@ -11737,8 +11740,8 @@ function rellenarCamposEdicion(r) {
   if (ehv) ehv.value = r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0,5) : '';
   if (eb) eb.value = r.nombre_barco || '';
   if (eha) eha.value = r.hora_atraque ? r.hora_atraque.slice(0,5) : '';
-  if (er) er.value = r.direccion_recogida || '';
-  if (ed) ed.value = r.direccion_destino || '';
+  if (er) er.value = r.direccion_recogida || direccionDentroDeLugarAdmin(r.origen);
+  if (ed) ed.value = r.direccion_destino || direccionDentroDeLugarAdmin(r.destino);
   if (en2) en2.value = r.notas_cliente || '';
 
   // Cargar categorías en el selector
