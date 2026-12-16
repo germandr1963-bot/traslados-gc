@@ -19207,8 +19207,19 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
   if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? fechaNumericaEs(r.fecha.toISOString()) : '—') + ' → ' + fechaNumericaEs(fecha));
   if (hora && hora !== (r.hora ? r.hora.slice(0,5) : '')) cambios.push('Hora: ' + (r.hora ? r.hora.slice(0,5) : '—') + ' → ' + hora);
   if (num_pasajeros && parseInt(num_pasajeros) !== r.num_pasajeros) cambios.push('Pasajeros: ' + (r.num_pasajeros || '—') + ' → ' + num_pasajeros);
-  if (direccion_recogida && direccion_recogida !== (r.direccion_recogida || '')) cambios.push('Recogida: ' + (r.direccion_recogida || '—') + ' → ' + direccion_recogida);
-  if (direccion_destino && direccion_destino !== (r.direccion_destino || '')) cambios.push('Destino dirección: ' + (r.direccion_destino || '—') + ' → ' + direccion_destino);
+  // (16/12/2026) Una sola dirección: al reservar se guarda pegada al lugar («Lugar — dirección»). La dirección de ahora es
+  // la de su casilla aparte (reservas modificadas antes) o, si no, la que va dentro del lugar. Si el cliente la cambia, se
+  // cambia dentro del lugar y la casilla aparte se vacía; si no la toca, nada cambia ni sale en la lista de cambios.
+  const _dirDentro = function (lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; };
+  const _lugarBase = function (lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(0, i) : t; };
+  const _recActual = r.direccion_recogida || _dirDentro(r.origen);
+  const _desActual = r.direccion_destino || _dirDentro(r.destino);
+  const _recNueva = (direccion_recogida && String(direccion_recogida).trim() !== _recActual) ? String(direccion_recogida).trim() : null;
+  const _desNueva = (direccion_destino && String(direccion_destino).trim() !== _desActual) ? String(direccion_destino).trim() : null;
+  if (_recNueva) cambios.push('Dirección de recogida: ' + (_recActual || '—') + ' → ' + _recNueva);
+  if (_desNueva) cambios.push('Dirección de destino: ' + (_desActual || '—') + ' → ' + _desNueva);
+  const _origenNuevo = _recNueva ? _lugarBase(r.origen) + ' — ' + _recNueva : null;
+  const _destinoNuevo = _desNueva ? _lugarBase(r.destino) + ' — ' + _desNueva : null;
   if (numero_vuelo && numero_vuelo !== (r.numero_vuelo || '')) cambios.push('Vuelo: ' + (r.numero_vuelo || '—') + ' → ' + numero_vuelo);
   if (nombre_barco && nombre_barco !== (r.nombre_barco || '')) cambios.push('Barco: ' + (r.nombre_barco || '—') + ' → ' + nombre_barco);
   if (categoria_id && parseInt(categoria_id) !== r.categoria_id) {
@@ -19244,8 +19255,10 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
       hora_llegada_vuelo = COALESCE(NULLIF($6,'')::time, hora_llegada_vuelo),
       nombre_barco = COALESCE(NULLIF($7,''), nombre_barco),
       hora_atraque = COALESCE(NULLIF($8,'')::time, hora_atraque),
-      direccion_recogida = COALESCE(NULLIF($9,''), direccion_recogida),
-      direccion_destino = COALESCE(NULLIF($10,''), direccion_destino),
+      origen = COALESCE($9, origen),
+      direccion_recogida = CASE WHEN $9::text IS NOT NULL THEN NULL ELSE direccion_recogida END,
+      destino = COALESCE($10, destino),
+      direccion_destino = CASE WHEN $10::text IS NOT NULL THEN NULL ELSE direccion_destino END,
       notas_cliente = COALESCE(NULLIF($11,''), notas_cliente),
       categoria_id = COALESCE($12, categoria_id),
       precio_estimado = COALESCE($13, precio_estimado)
@@ -19253,7 +19266,7 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
     [fecha||null, hora||null, num_pasajeros||null,
      tipo_llegada||null, numero_vuelo||null, hora_llegada_vuelo||null,
      nombre_barco||null, hora_atraque||null,
-     direccion_recogida||null, direccion_destino||null, notas_cliente||null,
+     _origenNuevo, _destinoNuevo, notas_cliente||null,
      categoria_id ? parseInt(categoria_id) : null,
      precio_estimado ? parseFloat(precio_estimado) : null,
      r.id]
