@@ -535,12 +535,17 @@
                 : '') +
             '</div>' +
             // R2 (29/09/2026): el chofer avisa de que no puede hacer el servicio
+            // (16/12/2026) El cliente ha pedido una modificación: decide el chofer (sale solo mientras está pendiente)
+            (r.estado === 'modificacion_pendiente'
+              ? '<button class="boton-completar" style="width:100%;margin-top:14px;flex:none;" id="btn-aceptar-mod-' + r.id + '" onclick="aceptarModificacion(' + r.id + ')">✅ Acepto la modificación</button>'
+              : '') +
             (['cancelada', 'completada', 'no_show'].indexOf(r.estado) === -1
               ? '<button class="boton-liberar" id="btn-liberar-' + r.id + '" onclick="mostrarLiberar(' + r.id + ')">⚠️ No puedo hacer este servicio</button>' +
                 '<div class="caja-liberar" id="caja-liberar-' + r.id + '">' +
                   '<div style="font-size:13px;font-weight:700;">¿Por qué no puedes hacerlo?</div>' +
                   '<select id="causa-liberar-' + r.id + '">' +
                     '<option value="">— Elige la causa —</option>' +
+                    (r.estado === 'modificacion_pendiente' ? '<option value="No acepto la modificación">No acepto la modificación</option>' : '') +
                     '<option value="Enfermedad">Enfermedad</option>' +
                     '<option value="Avería del vehículo">Avería del vehículo</option>' +
                     '<option value="Imprevisto">Imprevisto</option>' +
@@ -717,6 +722,28 @@
     function mostrarLiberar(reservaId) {
       var caja = document.getElementById('caja-liberar-' + reservaId);
       caja.style.display = caja.style.display === 'block' ? 'none' : 'block';
+    }
+
+    // (16/12/2026) «✅ Acepto la modificación»: la reserva se confirma con los datos nuevos y el cliente recibe la aprobación
+    function aceptarModificacion(reservaId) {
+      if (!confirm('¿Confirmas que aceptas la modificación?\n\nEl cliente recibirá al momento la confirmación con los datos nuevos.')) return;
+      var btn = document.getElementById('btn-aceptar-mod-' + reservaId);
+      btn.textContent = 'Procesando...'; btn.disabled = true;
+      fetch('/chofer/reservas/' + reservaId + '/aceptar-modificacion', { method: 'POST' })
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (d.ok) {
+            btn.textContent = '✅ Modificación aceptada. Hemos avisado al cliente.';
+            setTimeout(function() { location.reload(); }, 2500);
+          } else {
+            alert(d.error || 'No se pudo aceptar la modificación.');
+            btn.textContent = '✅ Acepto la modificación'; btn.disabled = false;
+          }
+        })
+        .catch(function() {
+          alert('Error de conexión.');
+          btn.textContent = '✅ Acepto la modificación'; btn.disabled = false;
+        });
     }
 
     function liberarServicio(reservaId) {
