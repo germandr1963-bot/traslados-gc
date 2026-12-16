@@ -19833,8 +19833,11 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
   // (16/12/2026) Una sola dirección, igual que en «Modificar reserva» del cliente
   const _recActualEd = r.direccion_recogida || direccionDentroDeLugar(r.origen);
   const _desActualEd = r.direccion_destino || direccionDentroDeLugar(r.destino);
-  const _recNuevaEd = (direccion_recogida && String(direccion_recogida).trim() !== _recActualEd) ? String(direccion_recogida).trim() : null;
-  const _desNuevaEd = (direccion_destino && String(direccion_destino).trim() !== _desActualEd) ? String(direccion_destino).trim() : null;
+  // Si en la casilla está el lugar mismo (p. ej. «Aeropuerto de Gran Canaria», que es lo que enseña cuando no hay dirección),
+  // no es una dirección nueva: no cambia nada
+  const _esLugarEd = function (v, lugar) { return String(v || '').trim() === lugarSinDireccion(lugar).trim(); };
+  const _recNuevaEd = (direccion_recogida && !_esLugarEd(direccion_recogida, r.origen) && String(direccion_recogida).trim() !== _recActualEd) ? String(direccion_recogida).trim() : null;
+  const _desNuevaEd = (direccion_destino && !_esLugarEd(direccion_destino, r.destino) && String(direccion_destino).trim() !== _desActualEd) ? String(direccion_destino).trim() : null;
   if (_recNuevaEd) cambios.push('Dirección de recogida: ' + (_recActualEd || '—') + ' → ' + _recNuevaEd);
   if (_desNuevaEd) cambios.push('Dirección de destino: ' + (_desActualEd || '—') + ' → ' + _desNuevaEd);
   const _origenNuevoEd = _recNuevaEd ? lugarSinDireccion(r.origen) + ' — ' + _recNuevaEd : null;
