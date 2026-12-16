@@ -11858,11 +11858,12 @@ function cargarMensajesChofer(reservaId) {
       }
       if (aviso) aviso.style.display = 'none';
       hilo.innerHTML = d.mensajes.map(function(m) {
-        var fecha = new Date(m.creado_en).toLocaleDateString('es-ES', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+        // (16/12/2026) Fecha completa con año (para reclamaciones) y separador real «·» (al copiar no se pega al nombre)
+        var fecha = fechaHoraAdmin(m.creado_en);
         var esChofer = m.autor === 'chofer';
         return '<div style="background:' + (esChofer ? '#e3f2fd' : '#e8f5e9') + ';border:1px solid ' + (esChofer ? '#90caf9' : '#c8e6c9') + ';border-radius:8px;padding:8px 12px;font-size:0.82rem;">' +
           '<span style="font-weight:600;color:' + (esChofer ? '#1565c0' : '#2e7d32') + ';">' + (esChofer ? '🚗 Chofer' : '👨‍💼 Equipo') + '</span>' +
-          '<span style="color:#999;font-size:0.75rem;margin-left:8px;">' + fecha + '</span>' +
+          '<span style="color:#999;font-size:0.75rem;margin-left:4px;"> · ' + fecha + '</span>' +
           '<p style="margin:4px 0 0;color:#333;">' + m.mensaje.replace(/</g,'&lt;').replace(/>/g,'&gt;').split('\n').join('<br>') + '</p>' +
           '</div>';
       }).join('');
@@ -11907,11 +11908,12 @@ function cargarMensajesAdmin(reservaId) {
       }
       aviso.style.display = 'none';
       hilo.innerHTML = d.mensajes.map(function(m) {
-        var fecha = new Date(m.creado_en).toLocaleDateString('es-ES', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+        // (16/12/2026) Fecha completa con año (para reclamaciones) y separador real «·» (al copiar no se pega al nombre)
+        var fecha = fechaHoraAdmin(m.creado_en);
         var esCliente = m.autor === 'cliente';
         return '<div style="background:' + (esCliente ? '#fff3e0' : '#e8f5e9') + ';border:1px solid ' + (esCliente ? '#ffe0b2' : '#c8e6c9') + ';border-radius:8px;padding:8px 12px;font-size:0.82rem;">' +
           '<span style="font-weight:600;color:' + (esCliente ? '#e65100' : '#2e7d32') + ';">' + (esCliente ? '👤 Cliente' : '👨‍💼 Equipo') + '</span>' +
-          '<span style="color:#999;font-size:0.75rem;margin-left:8px;">' + fecha + '</span>' +
+          '<span style="color:#999;font-size:0.75rem;margin-left:4px;"> · ' + fecha + '</span>' +
           '<p style="margin:4px 0 0;color:#333;">' + m.mensaje.replace(/</g,'&lt;').replace(/>/g,'&gt;').split('\n').join('<br>') + '</p>' +
           // (14/10/2026) Traducción: el original del cliente, o cómo le llegó al cliente lo que escribió el equipo
           (m.original ? '<p style="margin:4px 0 0;color:#8a8175;font-size:0.75rem;">🌐 Original (' + (NOMBRES_IDIOMA_MSG[m.lang] || m.lang || '') + '): ' + m.original.replace(/</g,'&lt;').replace(/>/g,'&gt;').split('\n').join('<br>') + '</p>' : '') +
