@@ -19125,6 +19125,12 @@ app.get('/api/cliente/datos-modificacion', asyncHandler(async (req, res) => {
 
 // (16/12/2026) Fecha en la lista de cambios de una modificación, como se lee en España: «2026-12-31» → «31/12/2026».
 // La usan «Modificación solicitada por el cliente» y el cambio de la reserva desde el Admin.
+// (16/12/2026) Una sola dirección por reserva: al reservar, la dirección se guarda pegada al lugar («Lugar — dirección»).
+// direccionDentroDeLugar saca la dirección; lugarSinDireccion, el lugar solo. Las usan «Modificar reserva» (cliente) y
+// «Editar reserva» (Admin).
+function direccionDentroDeLugar(lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; }
+function lugarSinDireccion(lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(0, i) : t; }
+
 function fechaNumericaEs(ymd) {
   const p = String(ymd || '').slice(0, 10).split('-');
   return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (ymd || '—');
@@ -19210,8 +19216,7 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
   // (16/12/2026) Una sola dirección: al reservar se guarda pegada al lugar («Lugar — dirección»). La dirección de ahora es
   // la de su casilla aparte (reservas modificadas antes) o, si no, la que va dentro del lugar. Si el cliente la cambia, se
   // cambia dentro del lugar y la casilla aparte se vacía; si no la toca, nada cambia ni sale en la lista de cambios.
-  const _dirDentro = function (lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; };
-  const _lugarBase = function (lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(0, i) : t; };
+  const _dirDentro = direccionDentroDeLugar, _lugarBase = lugarSinDireccion;
   const _recActual = r.direccion_recogida || _dirDentro(r.origen);
   const _desActual = r.direccion_destino || _dirDentro(r.destino);
   const _recNueva = (direccion_recogida && String(direccion_recogida).trim() !== _recActual) ? String(direccion_recogida).trim() : null;
@@ -19813,8 +19818,15 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
   if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? fechaNumericaEs(r.fecha.toISOString()) : '—') + ' → ' + fechaNumericaEs(fecha));
   if (hora && hora !== (r.hora ? r.hora.slice(0,5) : '')) cambios.push('Hora: ' + (r.hora ? r.hora.slice(0,5) : '—') + ' → ' + hora);
   if (num_pasajeros && parseInt(num_pasajeros) !== r.num_pasajeros) cambios.push('Pasajeros: ' + (r.num_pasajeros || '—') + ' → ' + num_pasajeros);
-  if (direccion_recogida && direccion_recogida !== (r.direccion_recogida || '')) cambios.push('Recogida: ' + (r.direccion_recogida || '—') + ' → ' + direccion_recogida);
-  if (direccion_destino && direccion_destino !== (r.direccion_destino || '')) cambios.push('Destino: ' + (r.direccion_destino || '—') + ' → ' + direccion_destino);
+  // (16/12/2026) Una sola dirección, igual que en «Modificar reserva» del cliente
+  const _recActualEd = r.direccion_recogida || direccionDentroDeLugar(r.origen);
+  const _desActualEd = r.direccion_destino || direccionDentroDeLugar(r.destino);
+  const _recNuevaEd = (direccion_recogida && String(direccion_recogida).trim() !== _recActualEd) ? String(direccion_recogida).trim() : null;
+  const _desNuevaEd = (direccion_destino && String(direccion_destino).trim() !== _desActualEd) ? String(direccion_destino).trim() : null;
+  if (_recNuevaEd) cambios.push('Dirección de recogida: ' + (_recActualEd || '—') + ' → ' + _recNuevaEd);
+  if (_desNuevaEd) cambios.push('Dirección de destino: ' + (_desActualEd || '—') + ' → ' + _desNuevaEd);
+  const _origenNuevoEd = _recNuevaEd ? lugarSinDireccion(r.origen) + ' — ' + _recNuevaEd : null;
+  const _destinoNuevoEd = _desNuevaEd ? lugarSinDireccion(r.destino) + ' — ' + _desNuevaEd : null;
   if (numero_vuelo && numero_vuelo !== (r.numero_vuelo || '')) cambios.push('Vuelo: ' + (r.numero_vuelo || '—') + ' → ' + numero_vuelo);
   if (hora_llegada_vuelo && hora_llegada_vuelo !== (r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0,5) : '')) cambios.push('Hora vuelo: ' + (r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0,5) : '—') + ' → ' + hora_llegada_vuelo);
   if (nombre_barco && nombre_barco !== (r.nombre_barco || '')) cambios.push('Barco: ' + (r.nombre_barco || '—') + ' → ' + nombre_barco);
@@ -19842,8 +19854,10 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
       fecha = COALESCE($1::date, fecha),
       hora = COALESCE($2::time, hora),
       num_pasajeros = COALESCE($3::int, num_pasajeros),
-      direccion_recogida = COALESCE(NULLIF($4,''), direccion_recogida),
-      direccion_destino = COALESCE(NULLIF($5,''), direccion_destino),
+      origen = COALESCE($4, origen),
+      direccion_recogida = CASE WHEN $4::text IS NOT NULL THEN NULL ELSE direccion_recogida END,
+      destino = COALESCE($5, destino),
+      direccion_destino = CASE WHEN $5::text IS NOT NULL THEN NULL ELSE direccion_destino END,
       numero_vuelo = COALESCE(NULLIF($6,''), numero_vuelo),
       hora_llegada_vuelo = COALESCE(NULLIF($7,'')::time, hora_llegada_vuelo),
       nombre_barco = COALESCE(NULLIF($8,''), nombre_barco),
@@ -19853,7 +19867,7 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
       precio_estimado = COALESCE($12, precio_estimado)
      WHERE id = $13`,
     [fecha||null, hora||null, num_pasajeros||null,
-     direccion_recogida||null, direccion_destino||null,
+     _origenNuevoEd, _destinoNuevoEd,
      numero_vuelo||null, hora_llegada_vuelo||null,
      nombre_barco||null, hora_atraque||null,
      notas_cliente||null,
