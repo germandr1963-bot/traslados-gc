@@ -2012,7 +2012,7 @@ async function initSchema() {
     { clave: 'por_descargar_factura', contexto: 'Botón para descargar la factura', es: '📄 Descargar factura' },
     // (13/12/2026) Estados de la factura en «Mis reservas»
     { clave: 'por_factura_preparacion', contexto: 'Recuadro amarillo: el viaje ha terminado y la factura aún no está hecha', es: '🧾 Factura en preparación' },
-    { clave: 'por_factura_preparacion_nota', contexto: 'Debajo de «Factura en preparación»: cuándo la recibirá', es: 'La recibirás por email en unos 3 días hábiles.' },
+    { clave: 'por_factura_preparacion_nota', contexto: 'Debajo de «Factura en preparación»: cuándo la recibirá', es: 'La recibirás por email y WhatsApp en unos 3 días hábiles.' },
     { clave: 'por_descargar_factura_num', contexto: 'Botón para descargar la factura nueva cuando se rehízo. {numero} = número de la factura (no traducir la marca entre llaves)', es: '📄 Descargar factura {numero}' },
     { clave: 'por_descargar_rectificativa', contexto: 'Botón para descargar la factura rectificativa (la que anula la anterior). {numero} = su número (no traducir la marca entre llaves)', es: '📄 Descargar factura rectificativa {numero}' },
     { clave: 'por_gestionar', contexto: 'Título del bloque para modificar o cancelar', es: 'Gestionar reserva' },
@@ -2984,8 +2984,8 @@ async function initSchema() {
       ['📩', 'Mensaje recibido', 'Enlace de WhatsApp'],
       ['💬', 'Mensaje del chofer o del equipo', 'Enlace de WhatsApp, portal'],
       ['📄', 'Documento (voucher, factura)', 'Clientes'],
-      ['👋', 'Saludo', 'Todos'],
-      ['🙏', 'Despedida', 'Todos']
+      ['👋', 'Saludo', 'Choferes'],
+      ['🙏', 'Despedida', 'Choferes']
     ];
     for (let k = 0; k < filasGuia.length; k++) {
       await pool.query('INSERT INTO guia_iconos (icono, significado, donde, orden) VALUES ($1, $2, $3, $4)', [filasGuia[k][0], filasGuia[k][1], filasGuia[k][2], (k + 1) * 10]);
@@ -14745,6 +14745,32 @@ async function reasignarChofer(reservaId, nuevoConductorId, causa, desdeAdmin) {
   }
 }
 
+// (16/12/2026) N69: voucher nuevo al cliente con los datos ya cambiados, tras «Modificación aprobada» y
+// «Reserva actualizada por el equipo». Igual que el voucher del cambio de chofer: solo si ya pagó el depósito
+// (si no, le llega al pagar); email con el voucher y WhatsApp con el PDF, en el idioma de la reserva.
+async function enviarVoucherActualizadoCliente(reservaId) {
+  const q = await pool.query('SELECT * FROM reservas WHERE id = $1', [reservaId]);
+  const r = q.rows[0];
+  if (!r || !r.deposito_pagado) return false;
+  const langR = r.lang_cliente || 'es';
+  const html = await generarHtmlVoucher(reservaId);
+  const pv = await obtenerPlantilla('cliente_voucher', { nombre_cliente: r.nombre_cliente, numero_reserva: r.numero_reserva,
+    origen: r.origen || '—', destino: r.destino || '—',
+    fecha: r.fecha ? fechaCliente(r.fecha, langR) : '—', hora: r.hora ? String(r.hora).slice(0, 5) : '—' }, langR);
+  if (html && r.email_cliente) {
+    await enviarEmail({ to: r.email_cliente, subject: (pv && pv.asunto) || ('Voucher — ' + r.numero_reserva), html });
+  }
+  if (r.telefono_cliente) {
+    const firmaV = firmarVoucher(reservaId);
+    const nombreDocV = palabraArchivoVoucher(langR) + '-' + r.numero_reserva + '.pdf';
+    await pool.query(
+      'INSERT INTO whatsapp_mensajes_pendientes (telefono, texto, url_documento, nombre_documento) VALUES ($1, $2, $3, $4)',
+      [r.telefono_cliente, (pv && pv.whatsapp) || r.numero_reserva, BASE_URL + '/voucher-descarga/' + reservaId + '/' + firmaV + '/' + encodeURIComponent(nombreDocV), nombreDocV]
+    );
+  }
+  return true;
+}
+
 // Asignar chofer manualmente a una reserva
 app.post('/admin/reservas/:id/chofer', requireAdmin, asyncHandler(async (req, res) => {
   const { conductor_id, motivo } = req.body;
@@ -19536,6 +19562,9 @@ app.post('/admin/reservas/:id/aprobar-modificacion', requireAdmin, asyncHandler(
     } catch(e) { console.warn('Error encolando WhatsApp modificación aprobada:', e.message); }
   }
 
+  // (16/12/2026) N69: y el voucher nuevo, con los datos ya cambiados (solo si ya pagó el depósito)
+  try { await enviarVoucherActualizadoCliente(r.id); } catch(e) { console.warn('Voucher tras modificación aprobada:', e.message); }
+
   res.json({ ok: true, nuevo_estado: nuevoEstado });
 }));
 
@@ -19808,6 +19837,8 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
         );
       } catch(e) { console.warn('Error encolando WhatsApp reserva actualizada:', e.message); }
     }
+    // (16/12/2026) N69: y el voucher nuevo, con los datos ya cambiados (solo si ya pagó el depósito)
+    try { await enviarVoucherActualizadoCliente(req.params.id); } catch(e) { console.warn('Voucher tras reserva actualizada:', e.message); }
   }
 
   res.json({ ok: true, cambios: cambios.length });
