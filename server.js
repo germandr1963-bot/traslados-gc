@@ -19131,6 +19131,17 @@ app.get('/api/cliente/datos-modificacion', asyncHandler(async (req, res) => {
 function direccionDentroDeLugar(lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; }
 function lugarSinDireccion(lugar) { const t = String(lugar || ''); const i = t.indexOf(' — '); return i > -1 ? t.slice(0, i) : t; }
 
+// (16/12/2026) La ruta de una reserva. Al reservar no se guarda su número (ruta_id queda vacío): se busca por el nombre
+// del origen y del destino, como hace la página de reserva (el lugar de la reserva es el de la ruta, o el de la ruta
+// seguido de « — dirección»). Primero las rutas activas. null si no se encuentra (p. ej. una ruta renombrada después).
+async function rutaIdDeReserva(r) {
+  if (r.ruta_id) return r.ruta_id;
+  const coincide = function (lugar, nombre) { const l = String(lugar || ''), n = String(nombre || ''); return n !== '' && (l === n || l.indexOf(n + ' — ') === 0); };
+  const q = await pool.query('SELECT id, origen, destino FROM rutas ORDER BY activa DESC, id');
+  const ruta = q.rows.find(function (x) { return coincide(r.origen, x.origen) && coincide(r.destino, x.destino); });
+  return ruta ? ruta.id : null;
+}
+
 function fechaNumericaEs(ymd) {
   const p = String(ymd || '').slice(0, 10).split('-');
   return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (ymd || '—');
@@ -19799,9 +19810,10 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
   let categoriaNombreNueva = null;
   if (categoria_id && parseInt(categoria_id) !== r.categoria_id) {
     // Verificar que existe precio para ruta × categoría nueva
+    // (16/12/2026) La reserva no guarda el número de la ruta: se busca por el nombre del origen y del destino
     const precioQ = await pool.query(
       'SELECT precio FROM rutas_precios WHERE ruta_id = $1 AND categoria_id = $2',
-      [r.ruta_id, categoria_id]
+      [await rutaIdDeReserva(r), categoria_id]
     );
     if (!precioQ.rows.length) {
       const catQ = await pool.query('SELECT nombre FROM categorias_vehiculos WHERE id = $1', [categoria_id]);
