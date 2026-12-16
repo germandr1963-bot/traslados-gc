@@ -4068,6 +4068,9 @@ Pulsa el botón para crear una nueva contraseña:
     { clave: 'chofer_servicio_reasignado', nombre: 'Servicio reasignado a otro compañero (al chofer anterior)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Servicio reasignado*\n_Este servicio se ha asignado a otro compañero. Ya no tienes que hacerlo._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nQueda liberado de tu agenda. Gracias.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     // (16/11/2026) Asistencia especial retirada por el cliente (al chofer asignado, o al que acepta después)
     // (17/11/2026) Asistencia especial añadida por el cliente desde su portal (al chofer ya asignado)
+    // (16/12/2026) Modificación pedida por el cliente: el chofer decide en su portal («✅ Acepto la modificación» o
+    // «⚠️ No puedo hacer este servicio» con la causa «No acepto la modificación» → reasignación de siempre)
+    { clave: 'chofer_modificacion_solicitada', nombre: 'Modificación pedida por el cliente (al chofer)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\n✏️ *Cambios en un servicio tuyo*\n_El cliente ha pedido cambios en su reserva. Necesitamos saber si puedes hacer el servicio con los datos nuevos._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\n*Esto es lo que ha cambiado:*\n{cambios}\n\n👉 Entra en tu portal, abre esta reserva y elige:\n• *✅ Acepto la modificación*, si puedes hacer el servicio con los cambios.\n• *⚠️ No puedo hacer este servicio*, y selecciona la causa «No acepto la modificación».\nSe lo ofreceremos a otro compañero.\n\n{url_portal}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     { clave: 'chofer_asistencia_anadida', nombre: 'Asistencia especial añadida (al chofer)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\n⚠️ *Asistencia especial añadida*\n_El cliente ha añadido asistencia especial a este servicio. El servicio sigue igual; verás el detalle en tu portal, en los datos de la reserva._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     { clave: 'chofer_asistencia_retirada', nombre: 'Asistencia especial retirada (al chofer)', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Asistencia especial retirada*\n_El servicio NO se ha cancelado: sigue en pie y sigue siendo tuyo. Solo se ha retirado la asistencia especial que había pedido el cliente; ya no tienes que tenerla en cuenta._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*' },
     { clave: 'chofer_respuesta_confirmado', nombre: 'Respuesta al SI: servicio confirmado', categoria: 'chofer', asunto_email: '', cuerpo_email: '', cuerpo_whatsapp: '✅ *Servicio confirmado*\nLa reserva *{numero_reserva}* es tuya. Revisa todos los detalles en tu panel.' },
@@ -13109,7 +13112,10 @@ app.post('/chofer/reservas/:id/liberar', requireChofer, asyncHandler(async (req,
   await pool.query(
     `UPDATE reservas SET conductor_id = NULL, reasignacion_en_curso = TRUE, reasignacion_excluir_id = $1,
        reasignacion_inicio = NOW(), reasignacion_chofer_anterior = $2, estado_aviso_whatsapp = 'pendiente',
-       reasignacion_causa = $4, choferes_avisados = NULL, segunda_ronda_en = NULL
+       reasignacion_causa = $4, choferes_avisados = NULL, segunda_ronda_en = NULL,
+       -- (16/12/2026) Si tenía una modificación del cliente sin contestar, la reasignación sigue con los datos nuevos,
+       -- como cualquier reasignación (la reserva vuelve a «Confirmada»)
+       estado = CASE WHEN estado = 'modificacion_pendiente' THEN 'confirmada' ELSE estado END
      WHERE id = $3`,
     [req.session.choferId, r.chofer_nombre, r.id, causa]
   );
@@ -14526,6 +14532,7 @@ const RESPALDO_PLANTILLAS_CHOFER = {
   chofer_aviso_reasignacion: '🔄 *SERVICIO A REASIGNAR*\n_Un compañero no puede hacer este servicio._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n🚗 *Categoría:* {categoria}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n\nResponde *SI* para aceptar o *NO* para rechazar.',
   chofer_servicio_asignado: 'Hola, *{nombre_chofer}* 👋\n\n✅ *Servicio asignado*\n_Se te asigna este servicio en sustitución de un compañero._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n👥 *Pasajeros:* {pasajeros}{extras}{asistencia_especial}\n🌐 *Idioma del cliente:* {idioma}\n\nRevisa todos los detalles en tu panel. El cartel de recogida te llegará cuando el cliente haya pagado el depósito.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_servicio_reasignado: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Servicio reasignado*\n_Este servicio se ha asignado a otro compañero. Ya no tienes que hacerlo._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nQueda liberado de tu agenda. Gracias.\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
+  chofer_modificacion_solicitada: 'Hola, *{nombre_chofer}* 👋\n\n✏️ *Cambios en un servicio tuyo*\n_El cliente ha pedido cambios en su reserva. Necesitamos saber si puedes hacer el servicio con los datos nuevos._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\n*Esto es lo que ha cambiado:*\n{cambios}\n\n👉 Entra en tu portal, abre esta reserva y elige:\n• *✅ Acepto la modificación*, si puedes hacer el servicio con los cambios.\n• *⚠️ No puedo hacer este servicio*, y selecciona la causa «No acepto la modificación».\nSe lo ofreceremos a otro compañero.\n\n{url_portal}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_asistencia_anadida: 'Hola, *{nombre_chofer}* 👋\n\n⚠️ *Asistencia especial añadida*\n_El cliente ha añadido asistencia especial a este servicio. El servicio sigue igual; verás el detalle en tu portal, en los datos de la reserva._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_asistencia_retirada: 'Hola, *{nombre_chofer}* 👋\n\nℹ️ *Asistencia especial retirada*\n_El servicio NO se ha cancelado: sigue en pie y sigue siendo tuyo. Solo se ha retirado la asistencia especial que había pedido el cliente; ya no tienes que tenerla en cuenta._\n\n🔖 *Reserva:* {numero_reserva}\n📍 *Origen:* {origen}\n🏁 *Destino:* {destino}\n📅 *Fecha:* {fecha} · {hora}\n\nUn saludo cordial, 🙏\n*El equipo de Traslados GC*',
   chofer_respuesta_confirmado: '✅ *Servicio confirmado*\nLa reserva *{numero_reserva}* es tuya. Revisa todos los detalles en tu panel.',
@@ -19298,8 +19305,42 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
     }
   } catch(e) { console.warn('Error notificando modificación al equipo:', e.message); }
 
+  // (16/12/2026) Si la reserva tiene chofer, él decide: le llega el WhatsApp con los cambios y en su portal sale
+  // «✅ Acepto la modificación» (o «⚠️ No puedo hacer este servicio» con la causa «No acepto la modificación»).
+  // Lo mismo queda en sus «Mensajes del equipo». Mientras no contesta, el equipo puede aprobarla desde el Admin, como siempre.
+  if (r.conductor_id && cambios.length) {
+    try { await avisarChoferModificacion(r.id, cambios); }
+    catch (e) { console.warn('Aviso de la modificación al chofer:', e.message); }
+  }
+
   res.json({ ok: true });
 }));
+
+// (16/12/2026) WhatsApp «Modificación pedida por el cliente (al chofer)» al chofer de la reserva, con los datos ya cambiados.
+// cambios = la lista del aviso «✏️ Modificación solicitada por el cliente» («Fecha: 30/12/2026 → 31/12/2026»), escrita entera.
+async function avisarChoferModificacion(reservaId, cambios) {
+  const q = await pool.query(
+    `SELECT r.id, r.numero_reserva, r.origen, r.destino, r.fecha, r.hora, c.nombre, c.telefono
+       FROM reservas r JOIN conductores c ON c.id = r.conductor_id WHERE r.id = $1`, [reservaId]);
+  if (!q.rows.length) return false;
+  const r = q.rows[0];
+  const lista = cambios.map(function (c) {
+    const m = String(c).match(/^([^:]+):\s*([\s\S]*?)\s*→\s*([\s\S]*)$/);
+    return '• ' + (m ? m[1] + ': antes ' + m[2] + ', ahora ' + m[3] : c);
+  }).join('\n');
+  const txt = await plantillaChoferWa('chofer_modificacion_solicitada', {
+    nombre_chofer: String(r.nombre || '').trim().split(/\s+/)[0], numero_reserva: r.numero_reserva,
+    origen: r.origen || '—', destino: r.destino || '—',
+    fecha: r.fecha ? fechaCliente(r.fecha, 'es') : '—', hora: r.hora ? String(r.hora).slice(0, 5) : '—',
+    cambios: lista, url_portal: BASE_URL + '/chofer/portal'
+  }, 'Reserva ' + r.numero_reserva + ': el cliente ha pedido cambios.\n' + lista +
+     '\nEntra en tu portal y pulsa «✅ Acepto la modificación» o «⚠️ No puedo hacer este servicio».');
+  if (r.telefono) await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto) VALUES ($1, $2)', [r.telefono, txt]);
+  // En su panel, sin los asteriscos y guiones bajos del formato de WhatsApp
+  await pool.query('INSERT INTO reservas_mensajes_chofer (reserva_id, autor, mensaje) VALUES ($1, $2, $3)',
+    [r.id, 'admin', txt.replace(/[*_]/g, '')]);
+  return true;
+}
 
 // ─── Portal cliente: cancelar reserva ────────────────────────────────────────
 // ─── Proceso de cancelación a petición del cliente ────────────────────────────
@@ -19521,15 +19562,21 @@ app.post('/admin/reservas/:id/aprobar-modificacion', requireAdmin, asyncHandler(
   const { comentario } = req.body;
   const reservaQ = await pool.query('SELECT * FROM reservas WHERE id = $1', [req.params.id]);
   if (!reservaQ.rows.length) return res.status(404).json({ error: 'Reserva no encontrada.' });
-  const r = reservaQ.rows[0];
-
-  const nuevoEstado = r.conductor_id ? 'confirmada' : 'pendiente';
-  await pool.query('UPDATE reservas SET estado = $1 WHERE id = $2', [nuevoEstado, r.id]);
-
   // Mensaje unificado: aprobación + comentario si existe
   const textoMensaje = comentario
     ? '✅ Modificación aprobada por el equipo. Comentario: ' + comentario
     : '✅ Modificación aprobada por el equipo.';
+  const nuevoEstado = await aprobarModificacionReserva(reservaQ.rows[0], textoMensaje, null);
+  res.json({ ok: true, nuevo_estado: nuevoEstado });
+}));
+
+// (16/12/2026) Aprobar una modificación del cliente: lo que hacía el botón «✅ Aprobar modificación» del Admin, sin cambios,
+// sacado a una función para que lo use también el chofer con «✅ Acepto la modificación» (su portal).
+// textoMensaje = lo que se ve en el Admin; textoCliente = lo que ve el cliente (null = el mismo).
+async function aprobarModificacionReserva(r, textoMensaje, textoCliente) {
+  const nuevoEstado = r.conductor_id ? 'confirmada' : 'pendiente';
+  await pool.query('UPDATE reservas SET estado = $1 WHERE id = $2', [nuevoEstado, r.id]);
+
 
   const _insApr = await pool.query(
     'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3) RETURNING id',
@@ -19539,7 +19586,12 @@ app.post('/admin/reservas/:id/aprobar-modificacion', requireAdmin, asyncHandler(
   {
     let _langApr = 'es';
     try { _langApr = await idiomaPortalPorEmail(r.email_cliente); } catch (e) { _langApr = 'es'; }
-    await versionClienteAvisoAutomatico(_insApr.rows[0].id, textoMensaje, _langApr, null);
+    // Si el texto para el cliente es otro (la aceptó el chofer), el cliente ve el suyo: en español tal cual, si no, traducido
+    if (textoCliente && textoCliente !== textoMensaje && _langApr === 'es') {
+      await pool.query('UPDATE reservas_mensajes SET mensaje_cliente = $1, lang = $2 WHERE id = $3', [textoCliente, 'es', _insApr.rows[0].id]);
+    } else {
+      await versionClienteAvisoAutomatico(_insApr.rows[0].id, textoCliente || textoMensaje, _langApr, null);
+    }
   }
 
   // Notificar al cliente
@@ -19611,7 +19663,20 @@ app.post('/admin/reservas/:id/aprobar-modificacion', requireAdmin, asyncHandler(
   // (16/12/2026) N69: y el voucher nuevo, con los datos ya cambiados (solo si ya pagó el depósito)
   try { await enviarVoucherActualizadoCliente(r.id); } catch(e) { console.warn('Voucher tras modificación aprobada:', e.message); }
 
-  res.json({ ok: true, nuevo_estado: nuevoEstado });
+  return nuevoEstado;
+}
+
+// (16/12/2026) El chofer acepta la modificación que pidió el cliente (botón «✅ Acepto la modificación» de su portal):
+// lo mismo que aprobarla en el Admin. En el Admin queda «aceptada por el chofer»; el cliente ve «aprobada por el equipo».
+app.post('/chofer/reservas/:id/aceptar-modificacion', requireChofer, asyncHandler(async (req, res) => {
+  const q = await pool.query(
+    `SELECT r.*, c.nombre AS chofer_nombre FROM reservas r JOIN conductores c ON c.id = r.conductor_id
+     WHERE r.id = $1 AND r.conductor_id = $2 AND r.archivada = FALSE AND r.estado = 'modificacion_pendiente'`,
+    [req.params.id, req.session.choferId]);
+  if (!q.rows.length) return res.status(400).json({ error: 'Esta modificación ya no está pendiente.' });
+  await aprobarModificacionReserva(q.rows[0], '✅ Modificación aceptada por el chofer ' + (q.rows[0].chofer_nombre || '') + '.',
+    '✅ Modificación aprobada por el equipo.');
+  res.json({ ok: true });
 }));
 
 // ─── Admin: mensaje al chofer ─────────────────────────────────────────────────
@@ -22440,7 +22505,10 @@ app.post('/admin/reservas/:id/buscar-chofer-nuevo', requireAdmin, asyncHandler(a
   await pool.query(
     `UPDATE reservas SET conductor_id = NULL, reasignacion_en_curso = TRUE, reasignacion_excluir_id = $1,
        reasignacion_inicio = NOW(), reasignacion_chofer_anterior = $2, estado_aviso_whatsapp = 'pendiente',
-       reasignacion_causa = $4, choferes_avisados = NULL, segunda_ronda_en = NULL
+       reasignacion_causa = $4, choferes_avisados = NULL, segunda_ronda_en = NULL,
+       -- (16/12/2026) Si tenía una modificación del cliente sin contestar, la reasignación sigue con los datos nuevos,
+       -- como cualquier reasignación (la reserva vuelve a «Confirmada»)
+       estado = CASE WHEN estado = 'modificacion_pendiente' THEN 'confirmada' ELSE estado END
      WHERE id = $3`,
     [r.conductor_id, r.chofer_nombre, r.id, causa]);
   await pool.query(
@@ -22801,6 +22869,7 @@ const VARIABLES_PLANTILLAS = {
   chofer_servicio_reasignado:    { email: null, wa: _VCH },
   chofer_asistencia_retirada:    { email: null, wa: _VCH },
   chofer_asistencia_anadida:     { email: null, wa: _VCH },
+  chofer_modificacion_solicitada: { email: null, wa: _VCH.concat(['cambios', 'url_portal']) },
   chofer_solicitud_recibida:     { email: ['nombre_chofer'], wa: null },
   chofer_enlace_registro:        { email: ['nombre_chofer', 'enlace_registro', 'horas_validez'], wa: null },
   // Cliente
