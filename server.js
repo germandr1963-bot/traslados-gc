@@ -19336,9 +19336,20 @@ async function avisarChoferModificacion(reservaId, cambios) {
   }, 'Reserva ' + r.numero_reserva + ': el cliente ha pedido cambios.\n' + lista +
      '\nEntra en tu portal y pulsa «✅ Acepto la modificación» o «⚠️ No puedo hacer este servicio».');
   if (r.telefono) await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto) VALUES ($1, $2)', [r.telefono, txt]);
-  // En su panel, sin los asteriscos y guiones bajos del formato de WhatsApp
+  // En su panel, sin los asteriscos y guiones bajos del formato de WhatsApp. Ya está dentro de su portal: en lugar de
+  // «👉 Entra en tu portal… (enlace)», «👇 Más abajo, en esta reserva, elige…» (Germán, 16/12)
+  const _url = BASE_URL + '/chofer/portal';
+  const _iUrl = txt.indexOf(_url);
+  const _iFlecha = _iUrl > -1 ? txt.lastIndexOf('👉', _iUrl) : -1;
+  const _bloque = '👇 Más abajo, en esta reserva, elige:\n' +
+    '• ✅ Acepto la modificación, si puedes hacer el servicio con los cambios.\n' +
+    '• ⚠️ No puedo hacer este servicio, y selecciona la causa «No acepto la modificación».\n' +
+    'Se lo ofreceremos a otro compañero.';
+  const enPortal = (_iUrl > -1 && _iFlecha > -1)
+    ? txt.slice(0, _iFlecha) + _bloque + txt.slice(_iUrl + _url.length)
+    : txt.split(_url).join('').replace(/\n{3,}/g, '\n\n');
   await pool.query('INSERT INTO reservas_mensajes_chofer (reserva_id, autor, mensaje) VALUES ($1, $2, $3)',
-    [r.id, 'admin', txt.replace(/[*_]/g, '')]);
+    [r.id, 'admin', enPortal.replace(/[*_]/g, '')]);
   return true;
 }
 
