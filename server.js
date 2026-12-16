@@ -19116,6 +19116,13 @@ app.get('/api/cliente/datos-modificacion', asyncHandler(async (req, res) => {
   res.json({ reserva: Object.assign({}, r, { extras: extras.rows }) });
 }));
 
+// (16/12/2026) Fecha en la lista de cambios de una modificación, como se lee en España: «2026-12-31» → «31/12/2026».
+// La usan «Modificación solicitada por el cliente» y el cambio de la reserva desde el Admin.
+function fechaNumericaEs(ymd) {
+  const p = String(ymd || '').slice(0, 10).split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (ymd || '—');
+}
+
 // ─── Portal cliente: guardar modificación de reserva ─────────────────────────
 app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
   if (!req.session || !req.session.clienteReservaId) return res.status(401).json({ error: 'No autenticado.' });
@@ -19165,7 +19172,7 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
 
   // Detectar cambios para el historial
   const cambios = [];
-  if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? r.fecha.toISOString().slice(0,10) : '—') + ' → ' + fecha);
+  if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? fechaNumericaEs(r.fecha.toISOString()) : '—') + ' → ' + fechaNumericaEs(fecha));
   if (hora && hora !== (r.hora ? r.hora.slice(0,5) : '')) cambios.push('Hora: ' + (r.hora ? r.hora.slice(0,5) : '—') + ' → ' + hora);
   if (num_pasajeros && parseInt(num_pasajeros) !== r.num_pasajeros) cambios.push('Pasajeros: ' + (r.num_pasajeros || '—') + ' → ' + num_pasajeros);
   if (direccion_recogida && direccion_recogida !== (r.direccion_recogida || '')) cambios.push('Recogida: ' + (r.direccion_recogida || '—') + ' → ' + direccion_recogida);
@@ -19672,7 +19679,7 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
 
   // ── Detectar cambios de campos básicos ──────────────────────────────────
   const cambios = [];
-  if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? r.fecha.toISOString().slice(0,10) : '—') + ' → ' + fecha);
+  if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? fechaNumericaEs(r.fecha.toISOString()) : '—') + ' → ' + fechaNumericaEs(fecha));
   if (hora && hora !== (r.hora ? r.hora.slice(0,5) : '')) cambios.push('Hora: ' + (r.hora ? r.hora.slice(0,5) : '—') + ' → ' + hora);
   if (num_pasajeros && parseInt(num_pasajeros) !== r.num_pasajeros) cambios.push('Pasajeros: ' + (r.num_pasajeros || '—') + ' → ' + num_pasajeros);
   if (direccion_recogida && direccion_recogida !== (r.direccion_recogida || '')) cambios.push('Recogida: ' + (r.direccion_recogida || '—') + ' → ' + direccion_recogida);
