@@ -19123,6 +19123,31 @@ function fechaNumericaEs(ymd) {
   return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (ymd || '—');
 }
 
+// (16/12/2026) Avisos automáticos de «Mensajes del equipo» (modificación solicitada, aprobada, reserva modificada por el
+// equipo): el Admin los ve en español y el cliente, en el idioma de su Acceso clientes, con el mismo traductor que los
+// mensajes que escribe el equipo (traducirEnlace). Si la traducción falla, el cliente ve el español, como hasta ahora.
+// cambiosFecha = [fechaAntes, fechaNueva] (AAAA-MM-DD) para poner la fecha en el formato de su país antes de traducir.
+async function versionClienteAvisoAutomatico(msgId, textoEs, lang, cambiosFecha) {
+  try {
+    if (!msgId || !lang || lang === 'es' || !IDIOMAS_PERMITIDOS.includes(lang)) return;
+    let texto = textoEs;
+    if (cambiosFecha && cambiosFecha[0] && cambiosFecha[1]) {
+      // Formato del país del idioma; un idioma nuevo que no esté en LOCALE_CLIENTE usa su propio código (p. ej. «pt»)
+      const _fc = function (ymd) {
+        const d = new Date(String(ymd).slice(0, 10) + 'T12:00:00Z');
+        try { return d.toLocaleDateString(LOCALE_CLIENTE[lang] || lang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); }
+        catch (e) { return fechaNumericaEs(ymd); }
+      };
+      texto = texto.replace(fechaNumericaEs(cambiosFecha[0]) + ' → ' + fechaNumericaEs(cambiosFecha[1]),
+                            _fc(cambiosFecha[0]) + ' → ' + _fc(cambiosFecha[1]));
+    }
+    const tr = await traducirEnlace(texto, lang);
+    if (tr && tr.trim()) {
+      await pool.query('UPDATE reservas_mensajes SET mensaje_cliente = $1, lang = $2 WHERE id = $3', [tr.trim(), lang, msgId]);
+    }
+  } catch (e) { console.warn('Aviso automático en el idioma del cliente:', e.message); }
+}
+
 // ─── Portal cliente: guardar modificación de reserva ─────────────────────────
 app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
   if (!req.session || !req.session.clienteReservaId) return res.status(401).json({ error: 'No autenticado.' });
@@ -19240,10 +19265,18 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
 
   // Registrar en historial
   const textoHistorial = '✏️ Modificación solicitada por el cliente:\n' + (cambios.length ? cambios.join('\n') : 'Sin cambios detectados');
-  await pool.query(
-    'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3)',
+  const _insHist = await pool.query(
+    'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3) RETURNING id',
     [r.id, 'admin', textoHistorial]
   );
+  // (16/12/2026) Al cliente, en el idioma de su Acceso clientes
+  {
+    let _langHist = 'es';
+    try { _langHist = await idiomaPortalCliente(req); } catch (e) { _langHist = 'es'; }
+    const _fAntes = r.fecha ? r.fecha.toISOString().slice(0, 10) : '';
+    await versionClienteAvisoAutomatico(_insHist.rows[0].id, textoHistorial, _langHist,
+      (fecha && _fAntes && fecha !== _fAntes) ? [_fAntes, fecha] : null);
+  }
 
   // Notificar al equipo
   try {
@@ -19498,10 +19531,16 @@ app.post('/admin/reservas/:id/aprobar-modificacion', requireAdmin, asyncHandler(
     ? '✅ Modificación aprobada por el equipo. Comentario: ' + comentario
     : '✅ Modificación aprobada por el equipo.';
 
-  await pool.query(
-    'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3)',
+  const _insApr = await pool.query(
+    'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3) RETURNING id',
     [r.id, 'admin', textoMensaje]
   );
+  // (16/12/2026) Al cliente, en el idioma de su Acceso clientes
+  {
+    let _langApr = 'es';
+    try { _langApr = await idiomaPortalPorEmail(r.email_cliente); } catch (e) { _langApr = 'es'; }
+    await versionClienteAvisoAutomatico(_insApr.rows[0].id, textoMensaje, _langApr, null);
+  }
 
   // Notificar al cliente
   try {
@@ -19767,10 +19806,18 @@ app.post('/admin/reservas/:id/editar', requireAdmin, asyncHandler(async (req, re
   if (cambios.length && ra) {
     // Registrar en historial
     const texto = '✏️ Reserva modificada por el equipo:\n' + cambios.join('\n');
-    await pool.query(
-      'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3)',
+    const _insEd = await pool.query(
+      'INSERT INTO reservas_mensajes (reserva_id, autor, mensaje) VALUES ($1, $2, $3) RETURNING id',
       [req.params.id, 'admin', texto]
     );
+    // (16/12/2026) Al cliente, en el idioma de su Acceso clientes
+    {
+      let _langEd = 'es';
+      try { _langEd = await idiomaPortalPorEmail(r.email_cliente); } catch (e) { _langEd = 'es'; }
+      const _fAntesEd = r.fecha ? r.fecha.toISOString().slice(0, 10) : '';
+      await versionClienteAvisoAutomatico(_insEd.rows[0].id, texto, _langEd,
+        (fecha && _fAntesEd && fecha !== _fAntesEd) ? [_fAntesEd, fecha] : null);
+    }
 
     // Enviar email al cliente con resumen actualizado (plantilla de Admin → Comunicaciones, en su idioma)
     const _langRa = ra.lang_cliente || 'es';
