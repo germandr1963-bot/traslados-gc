@@ -2245,7 +2245,7 @@ async function initSchema() {
   }
 
   const TEXTOS_VOUCHER = [
-    { clave: 'vou_hola',              contexto: 'Saludo del voucher, con su coma (ej: Hola,). El programa añade detrás el nombre del cliente en negrita y 👋 (ej: Hola, Ana 👋).', es: 'Hola,' },
+    { clave: 'vou_hola',              contexto: 'Saludo formal del voucher, con el nombre del cliente. Mantén {nombre} EXACTAMENTE así, sin traducir: el programa pone ahí el nombre en negrita. Pon el saludo formal y la puntuación de cada idioma (ej: Estimado/a {nombre}:).', es: 'Estimado/a {nombre}:' },
     { clave: 'vou_confirmado',        contexto: 'Aviso verde arriba del voucher', es: 'Depósito recibido. Tu traslado está confirmado.' },
     { clave: 'vou_titulo',            contexto: 'Título pequeño del voucher, encima del número de reserva', es: 'Voucher de Traslado' },
     { clave: 'vou_numero',            contexto: 'Abreviatura de "número" delante del número de reserva (ej: Nº ABC123)', es: 'Nº' },
@@ -2274,7 +2274,7 @@ async function initSchema() {
     { clave: 'vou_cancelacion_despues', contexto: 'Frase tras el aviso de cancelación en el voucher. Mantén {importe} EXACTAMENTE así, sin traducir: el programa pone ahí el importe del depósito', es: 'Después de esa fecha, el depósito de {importe} € no será reembolsado.' },
     { clave: 'vou_enlace_titulo',     contexto: 'Título del recuadro del voucher que explica cómo contactar con el conductor por WhatsApp el día del viaje (sin emojis: el PDF no los muestra)', es: 'Contacto con tu chofer el día del viaje' },
     { clave: 'vou_enlace_texto',      contexto: 'Texto del recuadro de contacto con el conductor en el voucher. Mantén {whatsapp} y {numero_reserva} EXACTAMENTE así, sin traducir: el programa pone ahí el número de WhatsApp y el número de reserva. Sin emojis', es: 'Desde 2 horas antes de tu recogida, escríbenos por WhatsApp al {whatsapp} (el número del que recibes nuestros avisos) y tu mensaje llegará directamente a tu chofer, traducido a su idioma. Si escribes desde otro móvil, empieza tu mensaje con tu número de reserva: {numero_reserva}.' },
-    { clave: 'vou_despedida',         contexto: 'Despedida al final del voucher (el programa añade detrás el emoji 🙏)', es: 'Un saludo cordial,' },
+    { clave: 'vou_despedida',         contexto: 'Despedida formal al final del voucher; debajo va la firma en negrita', es: 'Un saludo cordial,' },
     { clave: 'vou_firma',             contexto: 'Firma en negrita bajo la despedida del voucher', es: 'El equipo de Traslados GC' },
     { clave: 'vou_nombre_archivo',    contexto: 'Palabra con la que empieza el nombre del archivo PDF del voucher (ej: Voucher-ABC123.pdf). Se usa exactamente como se escribe, con sus mayúsculas, acentos y letras propias del idioma.', es: 'Voucher' },
   ];
@@ -14882,11 +14882,14 @@ async function datosIdiomaVoucher(r) {
   return { lang, tv, origen, destino, categoria, nombreExtra };
 }
 
-// (08/10/2026) Saludo del voucher: la coma va en el texto de Textos de interfaz (vou_hola = "Hola,").
-// Si un idioma aún no la lleva, el programa la pone, para que nunca salga sin coma ni con dos.
-function conComaSaludo(t) {
+// (16/12/2026) N69: saludo formal del voucher. El texto de Textos de interfaz lleva {nombre} donde va el nombre
+// (vou_hola = "Estimado/a {nombre}:"); el programa lo pone en negrita, sin añadir coma ni emoji.
+// Si un idioma aún no lleva {nombre} (texto antiguo, ej: "Hola,"), sale como antes: saludo, coma y nombre.
+function partesSaludoVoucher(t) {
   const s = String(t || '').trim();
-  return /,$/.test(s) ? s + ' ' : s + ', ';
+  const i = s.indexOf('{nombre}');
+  if (i >= 0) return { antes: s.slice(0, i), despues: s.slice(i + '{nombre}'.length) };
+  return { antes: /,$/.test(s) ? s + ' ' : s + ', ', despues: '' };
 }
 
 async function generarHtmlVoucher(reservaId) {
@@ -14957,6 +14960,7 @@ async function generarHtmlVoucher(reservaId) {
       </div>`
     : '';
 
+  const _saludoV = partesSaludoVoucher(tv('vou_hola'));
   return `<!DOCTYPE html><html lang="${_lv}"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
   <style>
@@ -14977,7 +14981,7 @@ async function generarHtmlVoucher(reservaId) {
       <p style="color:#aaa;margin:4px 0 0;font-size:12px;font-family:'Helvetica Neue',Arial,sans-serif;">${textoMarcaEmail('email_marca_2_subtitulo', _lv, 'Gran Canaria')}</p>
     </div>
     <div class="body">
-      <p>${conComaSaludo(tv('vou_hola'))}<strong>${r.nombre_cliente}</strong> 👋</p>
+      <p>${_saludoV.antes}<strong>${r.nombre_cliente}</strong>${_saludoV.despues}</p>
       <div class="pagado">✔ ${tv('vou_confirmado')}</div>
       <div class="voucher-box">
         <p style="text-align:center;margin:0 0 12px 0;font-size:11px;color:#888;letter-spacing:1px;text-transform:uppercase;">${tv('vou_titulo')}</p>
@@ -14997,7 +15001,7 @@ async function generarHtmlVoucher(reservaId) {
       <div style="background:#fff3cd;border-radius:6px;padding:10px 14px;margin-top:14px;font-size:12px;color:#856404;">
         <strong>⚠️ ${textoVoucherConDato('vou_cancelacion', _lv, '{fecha}', _textoLimiteVoucher)}</strong> ${textoVoucherConDato('vou_cancelacion_despues', _lv, '{importe}', _importeVoucher)}
       </div>
-      <p style="margin-top:20px;">${tv('vou_despedida')} 🙏<br><strong>${tv('vou_firma')}</strong></p>
+      <p style="margin-top:20px;">${tv('vou_despedida')}<br><strong>${tv('vou_firma')}</strong></p>
     </div>
     <div class="footer" style="font-family:'Helvetica Neue',Arial,sans-serif;font-weight:700;">${textoMarcaEmail('email_marca_3_pie', _lv, 'Traslados GC · Gran Canaria')}${enlacePrivacidadEmail(_lv)}</div>
   </div></body></html>`;
@@ -15026,7 +15030,6 @@ async function numeroWhatsappEnlace() {
 // Dibujos de Twemoji — Copyright Twitter, Inc. y otros colaboradores — licencia CC-BY 4.0
 // (https://creativecommons.org/licenses/by/4.0/). Mismos iconos que la Guía de iconos.
 const ICONOS_VOUCHER_PDF = {
-  saludo: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAwFBMVEVHcExdrez/3F3/3F1drexdrez/3F3/3F3/3F3/3F3/3F1drexdrexdrexdrez/3F1drez/3F3/3F1drez/3F3/3F1drez/3F1drexdrexdrez/3F1drez/3F3wm0ZdrezvlkXvlkXvlkXvlkX2tU/+11tvstz90lr5wlTvlkXvlkXvlkX4u1L4vVLvlkVdrez/3F3wmkf+2Fz7y1fyo0rxn0j2tVD5wlT3uVH6xlb0rE3zqEv4vVP8z1n901r1sE7Bu7vOAAAALnRSTlMAQK9ggBBAEO+Az5/PYDAgv99Q779wjzBQ33Cfr4+AIDC/cCDXz4/fgJ9Az++Pgf5MAQAAA8ZJREFUeNqlmFt32joQhcdgY2ODMT7mGkh6TntuvchDzCUhSfv//1UXyPJIHsldod9LeGDtaM8ejSTgVvyyLEfJOIDfJCglf8yD3xZSUkvoJo8R70JwMS8b5tBFHy/EIa9Mucr8FCD1lv7o10oTlPQchlb+tTaelFp2LkiSMyFVGx8uJNfPvOLhMMJpH+AT1kQTZk0xShsln+nEeGH7cY+KAgw8b5ys1KLGAAAj25KGKPkmnlExA8YyKyUXJU9+MPlXGdrtHjVzHG+llOSSEjD4q8KaZ3HWzXGCRLpL690CBn++ouKsmRuyTi0WAGtZcYDl5W9L6NAYetTM4QKIfuN3fFVag8eF/hdHVFTiBRUxEFHdqdRDKRf6LESFiqN4tZgbYE1Yl7lcX/adb7Zi9FXsyNxh9x0VAybUV8mvrK14EmeruWmovof6Lrz2U9pqRZ7Wk3hCxRZqpro3T3rT+duW1l68MXM93Rtc+nIDGh+oFTVDb2LPzA0Nb/N2ke6fWmlxcz2qNnkbt6O/Z2lxczlV28zN2GWOtL7vqNmj0Kx2zyb0UYhnq7lXcWyZ6+neAtbV98KR1ouozNE0NLz5bDx+EWeWFjM3MapdgI0PgqVlH00hNvCRN7krik/Ckda5NXenplV++Jz0VtzZR1O00Ksdt9fjTIubi1W1aeIRM/Wv9zt7WscTKh7vISehOzAYutNSkGXxX4Ro9CiRW9M6iR9Mp9qRYxoBxNSVFl/PCQ2mYDDQvrpnaek6tGD7kraOtEwfe4vZgk1sW1qmjydhK/8ADBbutMipqJDT4/cQbq61oBfk8A0Xm2lxaEGs3NwcpcU4UbN2e4OZsbcYP+RG5ETQpiBzFhcH1aqMkA2lqDH3wrw9CoEOBsDNcfjR4haia0nvFiG689BFKYxuFzIPufwWoZkhlAKZu7VGAb1L3ObexOHXxdafSgN0wOPnfTTSLzlb5NB46e7sRPMG4RQdm//YvdfUbSmjufu+IvXb77kxH02tQfvsLJG6lmzMZ2CMDDrRuTNKTHYSvXAWriVV1vBJyAP5kEu6zVW20VaAIZSWpNRh7lDxBelC6+bVOwpoNDG6s8/qq3tG7102mjj8EiHfgQFAMColmezMO2R0D8cHVZsgK2tW82VKZy/DdRJtmmb0S51/4vfpQEqlSTNdKYzfoUMLSR6uM25DQhB21inKoU1SXtmsPQ8gGCej5rec3N0FxQTApUS/lgSeJ0eva1HTHDhmmflVPuIyfXBBZQZG2O/pWvF2AV08rDOyxljkwyuzQQh2fgLrB1woYWK5YwAAAABJRU5ErkJggg==', 'base64'),
   origen: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAdVBMVEVHcEzdLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTYN0yZqrWmk6C7bH3MTWCZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrWZqrUpLzMpLzMpLzMpLzNaZWwpLzMpLzM+RkspLzOSoq1vfISBw8GTAAAAJXRSTlMAMIC//2DPIFDv31D///9A/yDfv6+AcDDvj2DPYJ/P//9Q3//vLAM7jgAAAU1JREFUeAHs1TUCxSAQBNCBHYjL/S/7rYnbFFv91yfAKs6FaPyxGKBLmTM5QVMYV6yAoKy4UZXCs7gr4aGSB8qH8al4oHoWJ+Mh0wNEPUyZJzJuCzwVcFfkqaiGWg83L/j/6P8jp/QLBenQIkrTCmOk9B9s+qjVh7/POhIWpLCyNanmTJ0ga9qu50/ftQ10w/gupT5MLIaBIAxvB1or2O85ybn/Es+IgyEf3P8VMCDNsC4BBHUu3hngLkZE5UQjkoKSEVlB2YiioGJEr6DeiMBmJIOCBkPgjOTjvz7GJM2IyZoRUzQjpteMmKAZMZ2uEaQZQVHXiElsRvL15mtUYTOSoPaZQUcEUvtQVPtMUvtMUWnM6K/RuKD2IZUGTe6TCTrb2ah5WevmvtV1mUHMftTX6X7W17Hbf121ue/aXDToeWBQe5ocO/zs5s/P/gEcTCzGH83q4QAAAABJRU5ErkJggg==', 'base64'),
   destino: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAq1BMVEVHcEyquMKImaYxNz3h6O0xNz2quMLh6O0xNz0xNz3h6O0xNz2Imabh6O3h6O0xNz3h6O3h6O0xNz2quMIxNz3h6O0xNz0xNz0xNz3h6O3h6O3h6O3h6O0xNz0xNz0xNz0xNz1dY2m1vMGJkJWImaaquMLh6O2fpqvW3eJzeX+Um6DAx8zL0tc8QkhobnR+hIqotsCqsba1wcqRoa1HTVNSWF6ZqbSOnqqTo6/1aNupAAAAIHRSTlMA31Dfv79QQIBAgBDfcN8gECCfEFDvYK8wn2Cvj++PcNtezRMAAAFTSURBVHhe7dfXboMwFIBhCBAbyGjSNLPDg5292r7/k/UQR62SHlBQctHh/+5I1qfDjWWMH1vdDEOzfgMnPHSZRAhx2wWQqSCzFOgQb2Q/RHkMcrovw3PnPjxWZPg9D4iv2DHruf0Net0GmyiajO/ODZcOLMYAQCCInkjgBMGbOmR7Y9IBwXVdSh0woBKInUFbgNDDVaEA+lWQhjSUiEymPE9NseTzylASpztsv6lEoEUmMGifZtOSD0UgBvFUCpHk0J5zvpRrZVeD8MN/HNKQhnYLGYvZYeLQUsJQHUrjGbLffBHPEChaLzkGJULy6hfbVEjJ89SQST7Xl/9lkIY01LK9JiH5S3zo9qlTCG1KoNakCcJpfn/AGEWg4P2xhUBPDu35RmEYFBhGpzmyPyHL6dLjj1BVCOtfQxrSkIY0tFrdCGoop3E1VFNQzbhegp0a1zgf2sF7H4sc3JUAAAAASUVORK5CYII=', 'base64'),
   fecha: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAkFBMVEVHcEzg5+zdL0XdL0Xg5+zg5+zg5+zdL0XdL0Xg5+zdL0XdL0Xg5+xmdX/Cy9GjrrZufIbY4OWyvMOFkpp1g42rtbzR2d7J0tiUoKi6w8qbp699ipOMmaH1+PrdL0XfPFDjYXLiVWfoh5Tvxs3plKDmeon06+/x0tjy3+P0q7ruucHgSFzsrbbpbYDeN0zroKtu5F22AAAADHRSTlMAYDBQzyC/QIDv3+8TQt+hAAAB30lEQVR4XuSUy2rDQAxFh3hhY3/DlTQPv5P0//+uUQWloMXETttFexbCgjsHaWwcQtOT0YUPOqrhs33z8HwGWhO1VMdnm9B/j6gPWl9bzfgiGi7quQwVh8s6EQ1d23Z1j8+a6DW8SEokSomtGwsTp/GEiIGJEvBmHmCjDRiPiwQAFSBrYw8ZKP9IdFvXm6/HRff1ga+/Laqv9qOXPZGSz4l43E0UAVztw0Y6sdoG5EWH0bNY8gxgYm2UeX/usk0Em4VnGFNUq1GeFsVF85l1yyuUrFMkGHLgrUWRSAaLyH7yf+T5G6L3dutttUIYiMJwBHdgg5NJojEe+v7PWSKdyYXSGpa0N10P8PFr8DA8tL+F/qHo6dgYDmCj86Z8A5pJthwsXc2Hn6GkkC/QSJdLLRB9A3HLpZG65613b7ZC4TJpunn8TqCy7OrWLyg2QqexBIHQ7CUIhBYJwiA90IhCGgRCWYJQaJQnB4JUJwYhDQogVINAaJcgEIoaBEKTBIFQDQIhDQIh1iAMCl6CQKgGYVANAqFNgzBoJgkCoaRBIMQS1A7lwxmFlaB2aPjQz7K+q/fQAukis6uuY07ht/7Y7DOONd0zUGdM/4TTG2Neb9x5v0yR4Ka+OGWdRRjbFeMTPo945fSVpjYAAAAASUVORK5CYII=', 'base64'),
@@ -15036,7 +15039,6 @@ const ICONOS_VOUCHER_PDF = {
   barco: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAjVBMVEVHcEzM1t3M1t0iZpnM1t3M1t1mdX9mdX9se4VvfYdmdX+m04jqWW5VrO6m04jqWW5VrO7M1t3iaHHqWW7clC/0kAxVrO70kAzM1t3M1t3M1t3M1t3M1t3M1t3M1t3M1t3M1t3dLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTdLkTcOk/dLkTdLkRZc2E+AAAAL3RSTlMA7///QHCA//+/z6+vr////zD/IM+vIP+Aj7+v3xBgz59Q/8+vnxBgMO8gv9/fj+zFdqsAAAEnSURBVHgB7dIFYuMwEIXh5wkzM/Nu6f7HayZkBmlU1teGk98i/C6W48AMol8ZchxDIaJfF8oFfXkoT37QVTAVKpauiM53ZUGo4g2VBKFqZKhWq9f5vtHgV/X69TFRKXJqzWarxfftNr9qtfgxWYcC7qFuqwcO9QfX0FBt98MjGo2yjWhMivKINiFFY0SbkqIZos1J0Txplcoldt3+pFdjJFkQlR6Ikl4hCp/VwaBWA1RC/KtabTCAi0/GaNRsqoX4V83maBRcYQGwJckZGxJMDSmwSmU+HxqPtIJ/SKUznUea4mYqDE1wkxdOrYC7NYnkcbdwSAKuzVZgB4+9IHSAx3GnHzrB699/7dATfI7Pmp0XBJ1etUJvYG1DbMiG5GzIhmzIhsTeATNnsikvv2cBAAAAAElFTkSuQmCC', 'base64'),
   notas: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAvVBMVEVHcEzqWW7pYHXM1t3M1t3M1t3M1t2crbjqWW7M1t3qWW7man2qucLM1t3ZnoKzwMmZqrX/zE0pLzNmdX9re4WLmaOYpq6ksr2flmzqWW65xcxxgIqsu8SCj5i+ytKKgoCtgm6crbjf0qjOztY1O0B2YFZrWVHUoIhfZmutuL/UtabDloF2hpDkcIOsjoGoqKnSm4JHS1DP1dR5iJLCztbxu2HWrbi/t47J09ubkHN3e3/1zmjG0Ne9o5jOzMyNyzwVAAAADXRSTlMA2ltgIM/vYJ+/gO9gbvaOvwAAAepJREFUeF7t2Fdy4zAQBFDIFOWlbQDMylmOOWxO9z/WmlqaFNSUBpjyp/oAr6p78AXxP14gHRN4AtP2pXu+nvb7rRPT6XCc/jqfNiGf54DkSUaW9ygF7szkc5Pk7gzCOUgsaBSCxIEmuyTnXiOUThhQN2yQWgzoe6PkCi1+vYDEgRZRhBJU0yGVb1G0QzrahGycZqlwACKcRqlwoBrpoOQJA6J33iEdC4RoB6XKES4OSp5AiHZQOhMIaXJnlIpeAJEOSpmgIXRQypJGSBMOpJcAZLUzOgAxHYCYDkJ8hx6b3nkPxHBoiHaIag4OQpydy3QBYjnpQJLQUn0hndffkoZu1JaETlYUoMZ+VMqU0JlLhPD8f5QhoZNqaQVdKkMCZziQeyBtNKsldO5GcgeEU9cSOrmUltClqiVw0q60hf4qhVKvnscaulEo9epXSEK6vhlIlROuo/dCcLNKqpwsLMOD1I9y5soJrapdnM8M5uFnOXNeOdpm7Os4js8r5emdSTJzZhq6it8yK5VpAq/QGloV0IVStxtKkl5LZygu8jwtG+ErtH5HqzfmKjEyhnlszp9sJc2gliuUjsd5dwKAbbVh0SXXGgQaonOAyByggO8EBuTxIU8Y8bmOLwR8jXHSaXM+6zA+OB/yffgPf+8VB0L0cbkAAAAASUVORK5CYII=', 'base64'),
   chofer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAulBMVEVHcEzu8/YpLzNEQzf0vVcpLzOxfTP91VkpLzMpLzP/szn/rDP/rTQrMDP+3Wnp7/Pn7fEpLzP90ln/1Vv/rDPh6O2vkUqukUr/rDP/sDX/3F3U2+C3v8OLlJnn4s2wpYT+y1cpLzP/rDNeVDn/sjj/3F31+PrUmj75zFbwwFj/uD9mdX/fpVX/wkbNf1KNWiuTiGtmIRN5OBw2ODSKdEBSXGM/RUXjuVH45qrBaU/48tgxOT7524Ph6O2q0ey7AAAAG3RSTlMA++82LNf+/hiMRnDmwtdQjWC5bcPf14Cvn5/hDCexAAADfUlEQVR4XsTT13LiMBSAYYMrBJMAGdjs1ZFcC72mvv9rrXQQq3hFJMHN/jNO4hnPx1GOcTS5o17sE5Ef90auc0ejXpcodXuj25TorHwcD4dGdDgcP85WdAMjlObfzpYthdMIRelwxKlsxon5NJJRKT5VbBzK5Wv6xqybdQVQsV/fKL5E1zAPO9axkRW0BoASoKZFI2Pn60Zax8dxZJSCiFIk5FC+TuLrahSoVKGGL08zELkKoaVCJNIOpEKYAmlH8hVoTWvAarpWIP9HiCDUlgqU6gKdNkRsILX/BlVgVaWF/NsgX7N+23b69Uf8kSAxO0kR4AupGymgtNBbSVBQSlekp/3SJhRj2H6fJLvWcZJktUcEi/Vf/4CKFpkIanopTanswdFGRZDJQlicsTQLFxcrfdY6nngqUwJOpEzlEqaF+tJRgxQPnNpDkP3QAkdNbaE6+zFcAdhCkBlCZ2D8Z6cCKLabIJOdtptVKebi0LNh/fJk281mU0loxW4Le2ggX8UNa96GxIShxQv5bIIwC+iBQ/JopYQCPJqEPD3Ul9Bpuy0yWbnaBt/X5ujzELLY/y/HkC30YIIGlpBngl6sIDyZaW11G5jzqpYDlPYdY4O05VRvvGUbwi+aeaTQNFGNAxl7Ma4txd1bSAYHBo5lv/XQwLOFPAFUS7kteVOiY9ckw/i6+O4r9mPJbtAJ0bFtjNDyrdUSIXTsG+KHszkkMw+5M5GArYSV1RyrSoaYHPvVDT3njvqh4jj3NW5LYTm+i3nsDMOyDMOLwv4edh5vALzRbDwlPa+T569sir+F2Wue516PTMezkacTIncyi6cwJ3s4ke5Tznrns7Bwrvec9dQlJ9iTOUzj2cSNrjkuAyqSAOBFOjn2mYk+c6xDCEAirj1xr0Ec2LHreOSPfaHDj4e9itsvcnlix66rUPT3s/6UWsa6CoRAFH1bvOR10ljNDOvE+BJjjSHC/f/fMguCcR2DyZ5qaE7uhSkIOTIVUQuVb+0A4phDz212+9VznsV7VP47MT5nVLyXOZ8//P0dXpi6SKSPE15w5t5gxUNDIaVALdAKa6/2tojTwpVt0d4OZHRjTQWtJowjOVNE0kTC5YrWuFGz2o2YLtV0IeYSaNgN70zEAKUCAUyGCN+IQABYVZMql+N3IptrqaYBCxtE/dVoo0jSA9koCk0UBqI7tjTf1YDwFJsAAAAASUVORK5CYII=', 'base64'),
-  despedida: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAwFBMVEVHcExQpeb/2lxQpeZQpeZQpeZQpeb/21xQpeZQpeb/3F3/3F1QpeZQpeb80Vj/3F380VhQpeb/3F3Fyov6zFVdqdz/3F3/3F391lr/21z/3F3/3F3/3F1Qpeb20V75ylX5ylX5ylX5ylVQpeZ2scjg0nP02WZgqtkcY5k4h8REltXx1GHTzn+twJhHeo4seLHIy4i9x5CdvaqSurOHtrtFg6V+oZZxkIMqa5X5ylX/3F37z1f70Vj5y1b+2lz801n33QGGAAAAI3RSTlMAQDDPv+8QEGCAz0Dfn3q/nyCA77/f3+9QYI+vIK/f70CPIJK2P1UAAAJjSURBVHjaxdXZcqpAEIDhERXiipIEJIvmnBZBTYzZQ4eY93+rgKCjNT2Udi78r6iy6ivpnlFRlvVvFMcXhhB3wzgedQW7izhr9H8Qr+txHT8ugGHxcMeEenHeKC7qct/sO/lJNkj6+M2GMG31lTFfK0xjDsnycC1l0NpBz+LNGvO+0i+EeT4LciSUYJ7zV+jnT5CtQvZpIVeFXBaEKoQcx6IgiwG1KKh1SsihIOeUkE1B9ikhpCBkHCMasnjblxB//z4N+bztS4i/f5uGbMYvPwl5FmtEEmIPqamDmrxTJCHmSfIViPluPT3U44xIQtwhoQqx7q1RBhmsGysh1r31FYi5NqcMck4AWW4Z5FoH78zDMgg9g+MUEEMaeKiDpDQQ2iqdOkC7ITdPQ/IMNNoA9U5F7Ne/hbxzpCGlc8i77e86Z3VIm87CJR4K4TKcTSGtfiadDmQ9Rp8BHg6tgs/oEbI6BWPWIIcWc9RClDRf5BDUzLVThbx36agQ2fwd8qrmjgMPSJdoIXwAKW0deEW6VZKgplfYSgJkEzyyCch2oSeku75GuicNNEa6VgvpxhoIAqS6EuIKqQLQQS9I1LSEsJpI9KKFIKAdWgqAhugp2ZmTSTYxIT0E97iX64ttvot73UMZFE5wm9c1xF5G18Ntk7AUgmfcNLwRSjdD3PQMCkS/3PJSEF0uiRejoTDYXEfCMTdXOwh1kGycjeljClBRoQrA9CMb0BhUiJDmi0gPRYu54tAQhG9RGRS9hUBBVLMZAPRVqF98RkK62oKoDVTlUIOCGsdDVZOCzOqxUE1x5H8X2S+GKAiiBooqAQAAAABJRU5ErkJggg==', 'base64'),
   aviso: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAWlBMVEVHcEz/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE3/zE2tizwjHyCRdjfIoULxwUpoVS4xKiN2YDFaSis/NSZMPyifgDnWrEWCNKz2AAAAEHRSTlMAgL9gQO/fIJ8Qr48wcFDP1xEQBwAAAZhJREFUeNrN2IuKwjAQhWET2/Sm7kla6/39X3OhTTdISCfTkcXzAD8fKBlx948ruq74RGcPAHt5pykBoGzEoQ7TOmmngl8lDNXwq8WgQBKCAkkOkpNaIKwVfKfxtmJzSONtWgiSkzQgIwWQnBRActIJ8/q7cw+LeacNIYNpVzftimlm43sGDM5vwLT9VlC/hPpA4oPiEJ9kEiEu6YhUCEf+ix+H2HdAIR2CYoLiEJ+ksBaCYoHiEJ+kkAgxSVVJhcoq8wRRIdRZINAhVHkgOlQzQFGISaqTIR7pgLwQDkRI54Y0dYJyQygIUHZIkyA6RJM0J6QJEB2iSYYX+qFOEB0iTpPhhkw+CM8l9MQKiQbhfJk7lzNWSDQIeF2mzgvIJDUeFJts31vviUlN4sVnTyVOEHtlE4NkJBpk787dLUEiQeE3JEEiQdb52SxSjdRuS+iBsOQdqJCc+xuSqwJIFqozQBiXzgiClARFP9gpkgcRH5sFSFKL1Q3j7TYOWF3rX3z5igCiRpPwkX1lqINs4e8lZSCcUbsv3C/iUatV7NwgPwAAAABJRU5ErkJggg==', 'base64'),
   extras: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAaVBMVEVHcEz92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ij92Ii/aVL92IhndX96gYCNjoH00oeyp4Rwe4DhxYbqzIefmoLYv4bOuYWpoIPFs4WDiIGWlIK/aVK7rYQ/6loZAAAAEXRSTlMAgGBQ348QzyDvMECfv3CvgLj/t0oAAAI5SURBVHjaxZjbdoMgEEXVeI0x6YD3a9L//8jWYhYWkCOrD91PvriXHJhhlt4B94woWh+ChL5JLutzRJTdPSfutPLIrw/aeOS5eA6cRCEdErp4YrLwDyK0NBd8OsR3EsXh4QfFnhPXjIxkV08Hm7AH8/Ey8uEseh3wDyK0NGfSzJB16rmTkIHE3RORkcjVc6EDLn8PCMeEA8Ix4YBwTDggEJNrQFXJGG9hTDignn3DYUw4IPZDC2ICAUnR4BxTmmGRHhM+QWMvRMs0usV0oz0zZ5KmrkhyA3e+svG/aUaS3K0d/5dnYRp7k+0eKNQDtFLWdf92NiQpjj0B7ejEq1sw3aalHcG5G79mK5/0ZuDqCQ/RBwlKtTSqupw6OvNJoS4qSQV/UhqRLmItaih4kJnENukm66mME1LpmKDvLKb4TI+u2cZzBGtDA9oka6NvT60tJTPjrmaX2bJv8NKo6kaquEmVgoSkat9JygqERFaGXmbVWmfcmABVzd9JkcJDEUHeYak5FcrSMO3CTMWXaWFjk9qQBEmsbD+mNIooAQey68vZIFpIw7eXCF/farUifoJDqackO/bmEWHPYGC6mkSiXMfVNUxi+zma4XxjE9EZyIT9AExMZyYkMtYYVzR8ICwyMj4b0JCQSDJ8btvXgYEZiPRBC2x/8hdReq7aGnRR+qD9a+MxTkg/kZaB3dJGYEpdB9aFLm3MLXX7H+L6eyMnR3IwsgHQwIZN2CPJw9P55J6doKATFIGa8xe4+dzA9QkE6gAAAABJRU5ErkJggg==', 'base64'),
   confirmado: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAM1BMVEVHcEwxNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz0xNz3UIFXbAAAAEHRSTlMAQI8gz4C/7xAw31Bgr59wPZVHyAAAAUpJREFUeF7Nl1uKwzAQBCNbr5Flee5/2v0Iy1rbHwo9Q5I5QOFCULQfX3MhhN0Bk4qq6rCiatTnFbGBNv29ZuIE/btuAbUb6DRwkt4u8xxRJ1CcQJuPmKqwnL04fVCeOK2ynGsWO5zETiexQosdTmLVS+ycxXYnsctJLPM1cxILs1iixdrEiU5iKj410+RUs+hVs+AkttnE/GsWnGo2Pl6z6ytr5p/p/t6a8ZmWlJKsarbOtORno2RRs5WYFJimXM0ivAWX6bB+Vcz0ulWd22YI0sFlGkE62JodCiQy0+0/KdZ7zV7PdFAkcaPzKEjiaiZAasKNTiQV4TItEUnc6KxI6lymkaSdG501A4kdnQMAWDM7qez0rjNtsw4AqBlJ4kdnL5wYnhSbGJLs20yaOo3OCpnmSSBGk0CMvQHZNf4G5fqw3p5y3l5/+B82A1HQUtmFVwAAAABJRU5ErkJggg==', 'base64'),
@@ -15120,15 +15122,17 @@ async function generarVoucherPDF(reservaId) {
 
     // Saludo
     {
-      const _sal1 = conComaSaludo(tv('vou_hola'));
+      const _salP = partesSaludoVoucher(tv('vou_hola'));
+      const _sal1 = _salP.antes;
       const _sal2 = String(r.nombre_cliente || '');
+      const _sal3 = _salP.despues;
       doc.fontSize(12).font(FUENTE).fillColor('#1C1815');
       const _wSal1 = doc.widthOfString(_sal1);
       doc.text(_sal1, ML, y, { lineBreak: false });
       doc.font(FUENTE_NEGRITA);
       const _wSal2 = doc.widthOfString(_sal2);
       doc.text(_sal2, ML + _wSal1, y, { lineBreak: false });
-      icono('saludo', ML + _wSal1 + _wSal2 + 5, y, 13);
+      if (_sal3) { doc.font(FUENTE); doc.text(_sal3, ML + _wSal1 + _wSal2, y, { lineBreak: false }); }
       y += 16 + 10;
     }
 
@@ -15295,9 +15299,7 @@ async function generarVoucherPDF(reservaId) {
     {
       const _desp = tv('vou_despedida');
       doc.fontSize(11).font(FUENTE).fillColor('#1C1815');
-      const _wDesp = doc.widthOfString(_desp);
       doc.text(_desp, ML, y, { lineBreak: false });
-      icono('despedida', ML + _wDesp + 5, y, 12);
       y += 16;
       doc.fontSize(11).font(FUENTE_NEGRITA).fillColor('#1C1815').text(tv('vou_firma'), ML, y, { width: W });
       y = doc.y + 10;
