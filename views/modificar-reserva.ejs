@@ -528,11 +528,11 @@ var destinoEsPuerto = false;
     mostrar('bloque-hora-recogida');
     mostrar('bloque-dir-origen');
     document.getElementById('hora-recogida').value = reservaData.hora ? reservaData.hora.slice(0,5) : '';
-    document.getElementById('direccion-origen').value = reservaData.direccion_recogida || '';
+    document.getElementById('direccion-origen').value = reservaData.direccion_recogida || direccionDentro(reservaData.origen);
   }
   if (!destinoEsAero && !destinoEsPuerto) {
     mostrar('bloque-dir-destino');
-    document.getElementById('direccion-destino').value = reservaData.direccion_destino || '';
+    document.getElementById('direccion-destino').value = reservaData.direccion_destino || direccionDentro(reservaData.destino);
   }
 
   // Fecha
@@ -559,6 +559,13 @@ var destinoEsPuerto = false;
   document.getElementById('zona-carga').style.display = 'none';
   document.getElementById('zona-formulario').style.display = 'block';
 })();
+
+// (16/12/2026) Al reservar, la dirección se guarda pegada al lugar: «Lugar — dirección». Aquí se saca para enseñarla
+// en su casilla (antes salía vacía y el cliente tenía que volver a escribirla).
+function direccionDentro(lugar) {
+  var i = String(lugar || '').indexOf(' — ');
+  return i > -1 ? String(lugar).slice(i + 3).trim() : '';
+}
 
 function mostrarError(msg) {
   document.getElementById('zona-carga').style.display = 'none';
