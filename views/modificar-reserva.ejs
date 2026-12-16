@@ -462,6 +462,7 @@ var TX = <%- JSON.stringify({
   errSinPnr: t('mod_err_sin_pnr'), errCargar: t('mod_err_cargar'), errEnviar: t('mod_err_enviar'), errConexion: t('home_modal_error_conexion')
 }).replace(/</g, '\\u003c') %>;
 var ORIGEN_MOSTRAR = '', DESTINO_MOSTRAR = '', PRECIO_A_CONSULTAR = false, FECHA_ORIGINAL = '';
+var RUTA = null; // (16/12/2026) la ruta de la reserva, buscada por el nombre del origen y del destino
 var reservaData = null;
 var extrasData = [];
 var extrasSeleccionados = [];
@@ -493,13 +494,15 @@ var destinoEsPuerto = false;
   ORIGEN_MOSTRAR = reservaData.origen || '—';
   DESTINO_MOSTRAR = reservaData.destino || '—';
   // (16/10/2026) Nombres de origen y destino en el idioma del cliente (como en la página de reserva)
-  if (LANG !== 'es' && reservaData.ruta_id) {
-    try {
-      var _rutas = await fetch('/api/rutas?lang=' + LANG).then(function (x) { return x.json(); });
-      var _ruta = (_rutas || []).find(function (x) { return x.id === reservaData.ruta_id; });
-      if (_ruta) { ORIGEN_MOSTRAR = _ruta.origen_traducido || ORIGEN_MOSTRAR; DESTINO_MOSTRAR = _ruta.destino_traducido || DESTINO_MOSTRAR; }
-    } catch (e) {}
-  }
+  // (16/12/2026) La reserva no guarda el número de la ruta: se busca por el nombre del origen y del destino, como hace
+  // la página de reserva. La ruta sirve también para el precio al cambiar de categoría (onCategoriaChange).
+  try {
+    var _rutas = await fetch('/api/rutas?lang=' + LANG).then(function (x) { return x.json(); });
+    RUTA = (_rutas || []).find(function (x) {
+      return coincideLugar(reservaData.origen, x.origen) && coincideLugar(reservaData.destino, x.destino);
+    }) || null;
+  } catch (e) { RUTA = null; }
+  if (LANG !== 'es' && RUTA) { ORIGEN_MOSTRAR = RUTA.origen_traducido || ORIGEN_MOSTRAR; DESTINO_MOSTRAR = RUTA.destino_traducido || DESTINO_MOSTRAR; }
   document.getElementById('tbl-origen').textContent = ORIGEN_MOSTRAR;
   document.getElementById('tbl-destino').textContent = DESTINO_MOSTRAR;
   if (reservaData.precio_estimado) {
@@ -562,6 +565,12 @@ var destinoEsPuerto = false;
 
 // (16/12/2026) Al reservar, la dirección se guarda pegada al lugar: «Lugar — dirección». Aquí se saca para enseñarla
 // en su casilla (antes salía vacía y el cliente tenía que volver a escribirla).
+// (16/12/2026) ¿Es este lugar de la reserva el de la ruta? Igual, o el de la ruta seguido de « — dirección»
+function coincideLugar(lugarReserva, nombreRuta) {
+  var l = String(lugarReserva || ''), n = String(nombreRuta || '');
+  return n !== '' && (l === n || l.indexOf(n + ' — ') === 0);
+}
+
 function direccionDentro(lugar) {
   var i = String(lugar || '').indexOf(' — ');
   return i > -1 ? String(lugar).slice(i + 3).trim() : '';
@@ -620,8 +629,8 @@ function poblarPasajeros(max) {
 function onCategoriaChange() {
   // Actualizar precio al cambiar categoría
   var catId = document.getElementById('sel-categoria').value;
-  if (!catId || !reservaData.ruta_id) return;
-  fetch('/api/precio?ruta_id=' + reservaData.ruta_id + '&categoria_id=' + catId)
+  if (!catId || !RUTA) return;
+  fetch('/api/precio?ruta_id=' + RUTA.id + '&categoria_id=' + catId)
     .then(r => r.json())
     .then(function(data) {
       if (!data.a_consultar && data.precio) {
