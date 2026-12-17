@@ -19045,38 +19045,34 @@ app.get('/api/cliente/mensajes', asyncHandler(async (req, res) => {
 }));
 
 // ─── Portal cliente: página de modificación ──────────────────────────────────
-// (16/10/2026) En el idioma del portal del cliente (ver idiomaPortalCliente), como "Mi reserva".
-// Textos: Admin → Idiomas → Textos de interfaz → "Modificar reserva" (y los de la página de reserva que ya existían).
-// Si algo falla, se sirve la página antigua en español, como hasta ahora.
-app.get('/modificar-reserva', (req, res) => {
+// (17/12/2026) «Modificar reserva» es la MISMA página de reserva, con todos los datos de la reserva ya puestos (Germán:
+// «es una reserva nueva, si modifica solo la hora así se queda, pero le damos oportunidad a modificar todo»). Aquí solo
+// se lleva al cliente a esa página, en el idioma de su Acceso clientes, con su ruta, categoría y fecha y «modificar=PNR».
+// Lo demás (datos, plazo, reserva cancelada) lo comprueba la página con /api/cliente/datos-modificacion, como antes.
+app.get('/modificar-reserva', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-cache');
-  (async function () {
-    let lang = 'es';
-    try {
-      if (req.session && req.session.clienteReservaId) lang = await idiomaPortalCliente(req);
-    } catch (e) { console.warn('Modificar reserva (idioma):', e.message); lang = 'es'; }
-    if (!IDIOMAS_PERMITIDOS.includes(lang)) lang = 'es';
-    const t = function (clave) { return obtenerTexto(clave, lang); };
-    // (27/10/2026) Las etiquetas del resumen («Ruta», «Pasajeros»…) son frases de los correos (🧩 Cliente — Frases), no textos
-    // de la interfaz: se leen de allí, en el idioma del cliente (antes la página enseñaba «[[frase_resumen_…]]»).
-    const frases = {};
-    for (const c of ['ruta', 'categoria', 'fecha', 'pasajeros', 'extras', 'notas']) {
-      frases[c] = await obtenerFrase('frase_resumen_' + c, lang, '');
-    }
-    res.render('modificar-reserva', { lang, t, frases });
-  })().catch(function (e) {
-    console.warn('Modificar reserva:', e.message);
-    res.sendFile('modificar-reserva.html', { root: path.join(__dirname, 'public') });
-  });
-});
-
-// (16/10/2026) Mensajes de la página "Modificar" en el idioma del portal (si falta el texto, el español de siempre)
-async function textoModificar(req, clave, porDefecto) {
+  if (!req.session || !req.session.clienteReservaId) return res.redirect('/mi-reserva');
+  let email = req.session.clienteEmail || null;
+  if (!email) {
+    const e = await pool.query('SELECT email_cliente FROM reservas WHERE id = $1', [req.session.clienteReservaId]);
+    email = e.rows.length ? e.rows[0].email_cliente : null;
+  }
+  if (!email) return res.redirect('/mi-reserva');
+  const q = await pool.query(
+    'SELECT numero_reserva, origen, destino, categoria_id, fecha FROM reservas WHERE UPPER(numero_reserva) = UPPER($1) AND LOWER(email_cliente) = LOWER($2) AND archivada = FALSE',
+    [String(req.query.pnr || '').trim(), email]);
+  if (!q.rows.length) return res.redirect('/cliente/portal');
+  const r = q.rows[0];
   let lang = 'es';
   try { lang = await idiomaPortalCliente(req); } catch (e) { lang = 'es'; }
-  const v = obtenerTexto(clave, lang);
-  return (v && v.indexOf('[[') !== 0) ? v : porDefecto;
-}
+  if (!IDIOMAS_PERMITIDOS.includes(lang) || (lang !== 'es' && !SECCIONES_RESERVA[lang])) lang = 'es';
+  const params = new URLSearchParams({
+    desde: lugarSinDireccion(r.origen), hasta: lugarSinDireccion(r.destino),
+    categoria_id: String(r.categoria_id || ''), fecha: r.fecha ? r.fecha.toISOString().slice(0, 10) : '',
+    modificar: r.numero_reserva
+  });
+  res.redirect((lang === 'es' ? '/reserva' : '/' + lang + '/' + SECCIONES_RESERVA[lang]) + '?' + params.toString());
+}));
 
 // ─── Portal cliente: cargar datos de reserva para pre-rellenar el formulario ─
 app.get('/api/cliente/datos-modificacion', asyncHandler(async (req, res) => {
@@ -19120,7 +19116,9 @@ app.get('/api/cliente/datos-modificacion', asyncHandler(async (req, res) => {
     return res.status(403).json({ error: await textoModificar(req, 'mod_srv_plazo_reserva', 'El plazo de modificación ha vencido para esta reserva.') });
   }
 
-  res.json({ reserva: Object.assign({}, r, { extras: extras.rows }) });
+  // (17/12/2026) La asistencia especial marcada, para ponerla en la página de reserva (modo modificar)
+  const asistencia = await pool.query('SELECT aviso_id FROM reservas_asistencia WHERE reserva_id = $1 ORDER BY id', [r.id]);
+  res.json({ reserva: Object.assign({}, r, { extras: extras.rows, asistencia: asistencia.rows.map(function (a) { return a.aviso_id; }) }) });
 }));
 
 // (16/12/2026) Fecha en la lista de cambios de una modificación, como se lee en España: «2026-12-31» → «31/12/2026».
@@ -19185,9 +19183,11 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
   }
   if (!emailCliente) return res.status(401).json({ error: 'No autenticado.' });
 
+  // (17/12/2026) Llega la reserva entera desde la página de reserva (modo modificar): los mismos datos que al reservar
   const { pnr, fecha, hora, num_pasajeros, tipo_llegada, numero_vuelo, hora_llegada_vuelo,
-          nombre_barco, hora_atraque, direccion_recogida, direccion_destino,
-          notas_cliente, categoria_id, precio_estimado, extras } = req.body;
+          nombre_barco, hora_atraque, origen, destino, notas, categoria_id, extras,
+          pasaporte_dni, es_para_otra_persona, nombre_pasajero_otro, telefono_pasajero_otro,
+          email_pasajero_otro, idioma_viajero, idioma_viajero_otro } = req.body;
 
   const reservaQ = await pool.query(
     'SELECT * FROM reservas WHERE UPPER(numero_reserva) = UPPER($1) AND LOWER(email_cliente) = LOWER($2) AND archivada = FALSE',
@@ -19219,35 +19219,68 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
     }
   }
 
-  // Detectar cambios para el historial
-  const cambios = [];
-  if (fecha && fecha !== (r.fecha ? r.fecha.toISOString().slice(0,10) : '')) cambios.push('Fecha: ' + (r.fecha ? fechaNumericaEs(r.fecha.toISOString()) : '—') + ' → ' + fechaNumericaEs(fecha));
-  if (hora && hora !== (r.hora ? r.hora.slice(0,5) : '')) cambios.push('Hora: ' + (r.hora ? r.hora.slice(0,5) : '—') + ' → ' + hora);
-  if (num_pasajeros && parseInt(num_pasajeros) !== r.num_pasajeros) cambios.push('Pasajeros: ' + (r.num_pasajeros || '—') + ' → ' + num_pasajeros);
-  // (16/12/2026) Una sola dirección: al reservar se guarda pegada al lugar («Lugar — dirección»). La dirección de ahora es
-  // la de su casilla aparte (reservas modificadas antes) o, si no, la que va dentro del lugar. Si el cliente la cambia, se
-  // cambia dentro del lugar y la casilla aparte se vacía; si no la toca, nada cambia ni sale en la lista de cambios.
-  const _dirDentro = direccionDentroDeLugar, _lugarBase = lugarSinDireccion;
-  const _recActual = r.direccion_recogida || _dirDentro(r.origen);
-  const _desActual = r.direccion_destino || _dirDentro(r.destino);
-  const _recNueva = (direccion_recogida && String(direccion_recogida).trim() !== _recActual) ? String(direccion_recogida).trim() : null;
-  const _desNueva = (direccion_destino && String(direccion_destino).trim() !== _desActual) ? String(direccion_destino).trim() : null;
-  if (_recNueva) cambios.push('Dirección de recogida: ' + (_recActual || '—') + ' → ' + _recNueva);
-  if (_desNueva) cambios.push('Dirección de destino: ' + (_desActual || '—') + ' → ' + _desNueva);
-  const _origenNuevo = _recNueva ? _lugarBase(r.origen) + ' — ' + _recNueva : null;
-  const _destinoNuevo = _desNueva ? _lugarBase(r.destino) + ' — ' + _desNueva : null;
-  if (numero_vuelo && numero_vuelo !== (r.numero_vuelo || '')) cambios.push('Vuelo: ' + (r.numero_vuelo || '—') + ' → ' + numero_vuelo);
-  if (nombre_barco && nombre_barco !== (r.nombre_barco || '')) cambios.push('Barco: ' + (r.nombre_barco || '—') + ' → ' + nombre_barco);
-  if (categoria_id && parseInt(categoria_id) !== r.categoria_id) {
-    const catQ = await pool.query('SELECT nombre FROM categorias_vehiculos WHERE id = $1', [categoria_id]);
-    const catActQ = await pool.query('SELECT nombre FROM categorias_vehiculos WHERE id = $1', [r.categoria_id]);
-    cambios.push('Categoría: ' + (catActQ.rows[0] ? catActQ.rows[0].nombre : '—') + ' → ' + (catQ.rows[0] ? catQ.rows[0].nombre : '—'));
+  // (17/12/2026) La ruta: el lugar de origen y el de destino (sin la dirección que va detrás de « — ») tienen que ser una
+  // ruta del Admin con precio para la categoría elegida. El precio estimado se calcula aquí, con el del Admin de ahora.
+  const _origenNuevo = String(origen || '').trim() || r.origen;
+  const _destinoNuevo = String(destino || '').trim() || r.destino;
+  const _catNueva = categoria_id ? parseInt(categoria_id, 10) : r.categoria_id;
+  const _rutaNueva = await rutaIdDeReserva({ origen: _origenNuevo, destino: _destinoNuevo });
+  const _precioQ = _rutaNueva ? await pool.query('SELECT precio FROM rutas_precios WHERE ruta_id = $1 AND categoria_id = $2 AND precio > 0', [_rutaNueva, _catNueva]) : { rows: [] };
+  if (!_precioQ.rows.length) {
+    let _lr = 'es'; try { _lr = await idiomaPortalCliente(req); } catch (e) { _lr = 'es'; }
+    return res.status(400).json({ error: obtenerTexto('reserva_ruta_a_consultar', _lr) });
   }
+  const _precioNuevo = _precioQ.rows[0].precio;
 
-  // Extras
+  // Detectar cambios para el historial (Admin, «Mensajes del equipo» del cliente) y para el chofer
+  const cambios = [];
+  const cambiosChofer = []; // sin pasaporte, teléfono ni email: el chofer no los recibe
+  const _txt = function (v) { return (v === null || v === undefined || String(v).trim() === '') ? '—' : String(v).trim(); };
+  const _cambio = function (etiqueta, antes, ahora, soloEquipo) {
+    if (_txt(antes) === _txt(ahora)) return;
+    const linea = etiqueta + ': ' + _txt(antes) + ' → ' + _txt(ahora);
+    cambios.push(linea);
+    if (!soloEquipo) cambiosChofer.push(linea);
+  };
+  // Origen y destino: si cambia el lugar, la línea entera; si solo cambia la dirección, solo la dirección (como antes)
+  const _lineaLugar = function (etqLugar, etqDir, antes, ahora) {
+    if (lugarSinDireccion(antes) !== lugarSinDireccion(ahora)) _cambio(etqLugar, antes, ahora);
+    else _cambio(etqDir, direccionDentroDeLugar(antes), direccionDentroDeLugar(ahora));
+  };
+  const _fechaAntes = r.fecha ? r.fecha.toISOString().slice(0, 10) : '';
+  const _fechaNueva = fecha ? String(fecha).slice(0, 10) : _fechaAntes;
+  _lineaLugar('Origen', 'Dirección de recogida', r.direccion_recogida ? lugarSinDireccion(r.origen) + ' — ' + r.direccion_recogida : r.origen, _origenNuevo);
+  _lineaLugar('Destino', 'Dirección de destino', r.direccion_destino ? lugarSinDireccion(r.destino) + ' — ' + r.direccion_destino : r.destino, _destinoNuevo);
+  if (_fechaNueva !== _fechaAntes) _cambio('Fecha', _fechaAntes ? fechaNumericaEs(_fechaAntes) : '', fechaNumericaEs(_fechaNueva));
+  _cambio('Hora', r.hora ? r.hora.slice(0, 5) : '', hora ? String(hora).slice(0, 5) : (r.hora ? r.hora.slice(0, 5) : ''));
+  _cambio('Vuelo', r.numero_vuelo, numero_vuelo);
+  _cambio('Hora de llegada del vuelo', r.hora_llegada_vuelo ? r.hora_llegada_vuelo.slice(0, 5) : '', hora_llegada_vuelo ? String(hora_llegada_vuelo).slice(0, 5) : '');
+  _cambio('Barco', r.nombre_barco, nombre_barco);
+  _cambio('Hora de atraque', r.hora_atraque ? r.hora_atraque.slice(0, 5) : '', hora_atraque ? String(hora_atraque).slice(0, 5) : '');
+  _cambio('Pasajeros', r.num_pasajeros, num_pasajeros ? parseInt(num_pasajeros, 10) : r.num_pasajeros);
+  if (_catNueva !== r.categoria_id) {
+    const catQ = await pool.query('SELECT nombre FROM categorias_vehiculos WHERE id = $1', [_catNueva]);
+    const catActQ = await pool.query('SELECT nombre FROM categorias_vehiculos WHERE id = $1', [r.categoria_id]);
+    _cambio('Categoría', catActQ.rows[0] ? catActQ.rows[0].nombre : '', catQ.rows[0] ? catQ.rows[0].nombre : '');
+  }
+  if (Number(r.precio_estimado || 0) !== Number(_precioNuevo)) _cambio('Precio estimado', r.precio_estimado ? Number(r.precio_estimado).toFixed(0) + ' €' : '', Number(_precioNuevo).toFixed(0) + ' €');
+  _cambio('Indicaciones para el chofer', r.notas_cliente, notas);
+  _cambio('Pasaporte o DNI', r.pasaporte_dni, pasaporte_dni, true);
+  const _otra = !!es_para_otra_persona;
+  if (_otra !== !!r.es_para_otra_persona) _cambio('Reserva para otra persona', r.es_para_otra_persona ? 'sí' : 'no', _otra ? 'sí' : 'no');
+  _cambio('Quien viaja', r.es_para_otra_persona ? r.nombre_pasajero_otro : '', _otra ? nombre_pasajero_otro : '');
+  _cambio('Teléfono de quien viaja', r.es_para_otra_persona ? r.telefono_pasajero_otro : '', _otra ? telefono_pasajero_otro : '', true);
+  _cambio('Email de quien viaja', r.es_para_otra_persona ? r.email_pasajero_otro : '', _otra ? email_pasajero_otro : '', true);
+  // «Otro idioma…» escrito a mano para quien viaja (lo ven el Admin y el chofer). El idioma de los documentos de la
+  // reserva (lang_cliente) no cambia nunca (Germán, 16/12).
+  const _idiomaOtro = (_otra && idioma_viajero === '__otro' && idioma_viajero_otro && String(idioma_viajero_otro).trim()) ? String(idioma_viajero_otro).trim().slice(0, 60) : null;
+  _cambio('Idioma de quien viaja', r.idioma_viajero_otro, _idiomaOtro);
+
+  // Extras (llegan con extra_id, o con id como al reservar)
+  const _extrasNuevos = Array.isArray(extras) ? extras.map(function (e) { return { extra_id: parseInt(e.extra_id || e.id, 10), precio: e.precio }; }).filter(function (e) { return e.extra_id > 0; }) : null;
   const extrasActualesQ = await pool.query('SELECT extra_id FROM reservas_extras WHERE reserva_id = $1 ORDER BY extra_id', [r.id]);
   const idsActuales = extrasActualesQ.rows.map(e => e.extra_id).sort();
-  const idsNuevos = Array.isArray(extras) ? extras.map(e => e.extra_id).sort() : idsActuales;
+  const idsNuevos = _extrasNuevos ? _extrasNuevos.map(e => e.extra_id).sort() : idsActuales;
   const extrasChanged = JSON.stringify(idsActuales) !== JSON.stringify(idsNuevos);
   if (extrasChanged) {
     const nombresActualesQ = await pool.query('SELECT id, nombre FROM extras WHERE id = ANY($1)', [idsActuales.length ? idsActuales : [0]]);
@@ -19257,41 +19290,35 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
     const descAntes = idsActuales.length ? idsActuales.map(id => mapAct[id] || id).join(', ') : 'ninguno';
     const descDespues = idsNuevos.length ? idsNuevos.map(id => mapNuev[id] || id).join(', ') : 'ninguno';
     cambios.push('Extras: ' + descAntes + ' → ' + descDespues);
+    cambiosChofer.push('Extras: ' + descAntes + ' → ' + descDespues);
   }
 
-  // Actualizar reserva
+  // Actualizar reserva: queda tal como la ha dejado el cliente en la página (lo que no tocó, igual que estaba).
+  // La dirección va pegada al lugar («Lugar — dirección»), como al reservar: las casillas aparte se vacían.
+  const _tipo = ['aeropuerto', 'puerto', 'otra'].includes(tipo_llegada) ? tipo_llegada : r.tipo_llegada;
+  const _vacioNull = function (v) { return (v === null || v === undefined || String(v).trim() === '') ? null : String(v).trim(); };
   await pool.query(
     `UPDATE reservas SET
       estado = 'modificacion_pendiente',
-      fecha = COALESCE($1::date, fecha),
-      hora = COALESCE($2::time, hora),
-      num_pasajeros = COALESCE($3::int, num_pasajeros),
-      tipo_llegada = COALESCE(NULLIF($4,''), tipo_llegada),
-      numero_vuelo = COALESCE(NULLIF($5,''), numero_vuelo),
-      hora_llegada_vuelo = COALESCE(NULLIF($6,'')::time, hora_llegada_vuelo),
-      nombre_barco = COALESCE(NULLIF($7,''), nombre_barco),
-      hora_atraque = COALESCE(NULLIF($8,'')::time, hora_atraque),
-      origen = COALESCE($9, origen),
-      direccion_recogida = CASE WHEN $9::text IS NOT NULL THEN NULL ELSE direccion_recogida END,
-      destino = COALESCE($10, destino),
-      direccion_destino = CASE WHEN $10::text IS NOT NULL THEN NULL ELSE direccion_destino END,
-      notas_cliente = COALESCE(NULLIF($11,''), notas_cliente),
-      categoria_id = COALESCE($12, categoria_id),
-      precio_estimado = COALESCE($13, precio_estimado)
-     WHERE id = $14`,
-    [fecha||null, hora||null, num_pasajeros||null,
-     tipo_llegada||null, numero_vuelo||null, hora_llegada_vuelo||null,
-     nombre_barco||null, hora_atraque||null,
-     _origenNuevo, _destinoNuevo, notas_cliente||null,
-     categoria_id ? parseInt(categoria_id) : null,
-     precio_estimado ? parseFloat(precio_estimado) : null,
+      fecha = $1::date, hora = COALESCE($2::time, hora), num_pasajeros = COALESCE($3::int, num_pasajeros),
+      tipo_llegada = $4, numero_vuelo = $5, hora_llegada_vuelo = $6::time, nombre_barco = $7, hora_atraque = $8::time,
+      origen = $9, direccion_recogida = NULL, destino = $10, direccion_destino = NULL,
+      notas_cliente = $11, categoria_id = $12, precio_estimado = $13,
+      pasaporte_dni = $14, es_para_otra_persona = $15, nombre_pasajero_otro = $16,
+      telefono_pasajero_otro = $17, email_pasajero_otro = $18, idioma_viajero_otro = $19
+     WHERE id = $20`,
+    [_fechaNueva || null, hora || null, num_pasajeros || null,
+     _tipo, _vacioNull(numero_vuelo), _vacioNull(hora_llegada_vuelo), _vacioNull(nombre_barco), _vacioNull(hora_atraque),
+     _origenNuevo, _destinoNuevo, _vacioNull(notas), _catNueva, _precioNuevo,
+     _vacioNull(pasaporte_dni), _otra, _otra ? _vacioNull(nombre_pasajero_otro) : null,
+     _otra ? _vacioNull(telefono_pasajero_otro) : null, _otra ? _vacioNull(email_pasajero_otro) : null, _idiomaOtro,
      r.id]
   );
 
   // Actualizar extras si cambiaron
-  if (extrasChanged && Array.isArray(extras)) {
+  if (extrasChanged && _extrasNuevos) {
     await pool.query('DELETE FROM reservas_extras WHERE reserva_id = $1', [r.id]);
-    for (const ex of extras) {
+    for (const ex of _extrasNuevos) {
       await pool.query(
         'INSERT INTO reservas_extras (reserva_id, extra_id, precio_en_reserva) VALUES ($1, $2, $3)',
         [r.id, ex.extra_id, ex.precio]
@@ -19334,11 +19361,51 @@ app.post('/api/cliente/modificar-completo', asyncHandler(async (req, res) => {
     }
   } catch(e) { console.warn('Error notificando modificación al equipo:', e.message); }
 
+  // (17/12/2026) Cambio de categoría (Germán, forma A): misma reserva, mismo número y mismo depósito; pasa directamente a
+  // los choferes de la categoría nueva, con la reasignación de siempre (igual que «⚠️ No puedo hacer este servicio»),
+  // sin preguntar al chofer que tenía, que ya no tiene ese coche. A él se le avisa de que ya no tiene el servicio.
+  // Sin chofer todavía: el aviso vuelve a salir, ahora a los choferes de la categoría nueva.
+  if (_catNueva !== r.categoria_id) {
+    if (r.conductor_id) {
+      const _ch = await pool.query('SELECT nombre, telefono FROM conductores WHERE id = $1', [r.conductor_id]);
+      const _nomCh = _ch.rows.length ? _ch.rows[0].nombre : '';
+      const _causa = 'Cambio de categoría pedido por el cliente';
+      await pool.query(
+        `UPDATE reservas SET conductor_id = NULL, reasignacion_en_curso = TRUE, reasignacion_excluir_id = $1,
+           reasignacion_inicio = NOW(), reasignacion_chofer_anterior = $2, estado_aviso_whatsapp = 'pendiente',
+           reasignacion_causa = $4, choferes_avisados = NULL, segunda_ronda_en = NULL, estado = 'confirmada'
+         WHERE id = $3`,
+        [r.conductor_id, _nomCh, r.id, _causa]);
+      await pool.query('INSERT INTO reservas_historial_chofer (reserva_id, conductor_id, motivo) VALUES ($1, $2, $3)',
+        [r.id, r.conductor_id, 'Liberado por ' + _causa.toLowerCase() + ' (chofer ' + _nomCh + ').']);
+      try {
+        const _rn = (await pool.query('SELECT numero_reserva, origen, destino, fecha, hora FROM reservas WHERE id = $1', [r.id])).rows[0];
+        const _fTxt = _rn.fecha ? fechaCliente(_rn.fecha, 'es') : '—', _hTxt = _rn.hora ? String(_rn.hora).slice(0, 5) : '—';
+        // Al chofer que lo tenía: el mensaje de siempre «Servicio reasignado a otro compañero», por WhatsApp y en su panel
+        const _txtCh = await plantillaChoferWa('chofer_servicio_reasignado', {
+          nombre_chofer: String(_nomCh || '').trim().split(/\s+/)[0], numero_reserva: _rn.numero_reserva,
+          origen: r.origen || '—', destino: r.destino || '—', fecha: _fTxt, hora: _hTxt
+        }, 'La reserva ' + _rn.numero_reserva + ' ya no es tuya: el cliente ha cambiado de categoría de vehículo. Ya no tienes que hacer este servicio.');
+        if (_ch.rows.length && _ch.rows[0].telefono) await pool.query('INSERT INTO whatsapp_mensajes_pendientes (telefono, texto) VALUES ($1, $2)', [_ch.rows[0].telefono, _txtCh]);
+        await pool.query('INSERT INTO reservas_mensajes_chofer (reserva_id, autor, mensaje) VALUES ($1, $2, $3)', [r.id, 'admin', _txtCh.replace(/[*_]/g, '')]);
+        await avisarEquipoPlantilla('interno_servicio_liberado', {
+          numero_reserva: _rn.numero_reserva, fecha: _fTxt, hora: _hTxt, origen: _rn.origen || '—', destino: _rn.destino || '—',
+          chofer_anterior: _nomCh, causa: _causa
+        });
+      } catch (e) { console.warn('Cambio de categoría (avisos):', e.message); }
+    } else {
+      await pool.query(
+        `UPDATE reservas SET estado = $2, estado_aviso_whatsapp = 'pendiente', choferes_avisados = NULL, segunda_ronda_en = NULL
+         WHERE id = $1`, [r.id, r.estado]);
+    }
+    return res.json({ ok: true });
+  }
+
   // (16/12/2026) Si la reserva tiene chofer, él decide: le llega el WhatsApp con los cambios y en su portal sale
   // «✅ Acepto la modificación» (o «⚠️ No puedo hacer este servicio» con la causa «No acepto la modificación»).
   // Lo mismo queda en sus «Mensajes del equipo». Mientras no contesta, el equipo puede aprobarla desde el Admin, como siempre.
-  if (r.conductor_id && cambios.length) {
-    try { await avisarChoferModificacion(r.id, cambios); }
+  if (r.conductor_id && cambiosChofer.length) {
+    try { await avisarChoferModificacion(r.id, cambiosChofer); }
     catch (e) { console.warn('Aviso de la modificación al chofer:', e.message); }
   }
 
