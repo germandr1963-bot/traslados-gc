@@ -157,6 +157,8 @@
 .boton-siguiente:disabled { opacity:0.4; cursor:not-allowed; }
 
 /* Resumen y confirmación */
+/* (17/12/2026) Aviso amarillo de «Modificar reserva» (copiado de la página de modificar) */
+.aviso-mod { background:#fff3cd; border:1px solid #ffe083; border-radius:8px; padding:12px 16px; font-size:13px; color:#856404; margin-bottom:20px; }
 .resumen-box {
   border:1px solid var(--gris-borde); border-radius:10px;
   padding:16px 18px; margin-bottom:20px;
@@ -835,10 +837,10 @@ body.reserva-cerrada footer .pie-nav a:not(.pie-contacto) { display: none; }
       <div id="resumen-final" style="display:none;">
         <h3 id="resumen-titulo" style="text-align:center;font-family:'Big Shoulders Display',sans-serif;font-size:20px;font-weight:600;color:var(--texto-oscuro);margin:0 0 14px;"><%= t('reserva_resumen_titulo') %></h3>
         <div id="resumen-final-contenido" class="resumen-box"></div>
-        <p style="font-size:13px;color:var(--texto-muted);text-align:center;margin:0 0 16px;line-height:1.6;"><%- t('reserva_resumen_aviso') %></p>
+        <p id="resumen-aviso" style="font-size:13px;color:var(--texto-muted);text-align:center;margin:0 0 16px;line-height:1.6;"><%- t('reserva_resumen_aviso') %></p>
         <!-- (17/11/2026) N86: información básica de protección de datos + casilla obligatoria (textos: Idiomas → Textos de interfaz → «Páginas legales») -->
         <% var _infoBasica = lineasInfoBasica(lang); %>
-        <div class="info-datos">
+        <div class="info-datos" id="bloque-info-datos">
           <div class="info-datos-titulo"><%= t('legal_info_titulo') %></div>
           <% _infoBasica.forEach(function (linea, i) { %>
           <div class="info-datos-linea<%= i >= 3 ? ' info-datos-mas' : '' %>"><%- linea %></div>
@@ -847,7 +849,7 @@ body.reserva-cerrada footer .pie-nav a:not(.pie-contacto) { display: none; }
           <button type="button" class="info-datos-boton" onclick="toggleInfoDatos(this)"><%= t('legal_ver_mas') %></button>
           <% } %>
         </div>
-        <label class="acepto-legal">
+        <label class="acepto-legal" id="bloque-acepto-legal">
           <input type="checkbox" id="acepta-condiciones" onchange="if (this.checked) document.getElementById('err-envio').style.display = 'none';">
           <span><%- textoConEnlacesLegales(t('legal_acepto'), lang, ['condiciones', 'privacidad']) %></span>
         </label>
@@ -1059,7 +1061,20 @@ var TXT = {
   resVuelo:       '<%- t("reserva_res_vuelo").replace(/'/g, "\\'") %>',
   resBarco:       '<%- t("reserva_res_barco").replace(/'/g, "\\'") %>',
   extrasGratis:         '<%- t("extras_gratis").replace(/'/g, "\\'") %>',
-  serviciosInclTitulo:  '<%- t("servicios_incluidos_titulo").replace(/'/g, "\\'") %>'
+  serviciosInclTitulo:  '<%- t("servicios_incluidos_titulo").replace(/'/g, "\\'") %>',
+  // (17/12/2026) «Modificar reserva» (la misma página, en modo modificar): sus textos de siempre
+  modTitulo:        <%- JSON.stringify(t('por_modificar')).replace(/</g, '\\u003c') %>,
+  modSubtitulo:     <%- JSON.stringify(t('mod_subtitulo')).replace(/</g, '\\u003c') %>,
+  modAviso:         <%- JSON.stringify(t('mod_aviso')).replace(/</g, '\\u003c') %>,
+  modVolver:        <%- JSON.stringify(t('mod_volver')).replace(/</g, '\\u003c') %>,
+  modRevisar:       <%- JSON.stringify(t('mod_boton_revisar')).replace(/</g, '\\u003c') %>,
+  modConfirmar:     <%- JSON.stringify(t('mod_boton_confirmar')).replace(/</g, '\\u003c') %>,
+  modResumenTitulo: <%- JSON.stringify(t('mod_resumen_titulo')).replace(/</g, '\\u003c') %>,
+  modResumenAviso:  <%- JSON.stringify(t('mod_resumen_aviso')).replace(/</g, '\\u003c') %>,
+  modOkTitulo:      <%- JSON.stringify(t('mod_ok_titulo')).replace(/</g, '\\u003c') %>,
+  modOkTexto:       <%- JSON.stringify(t('mod_ok_texto')).replace(/</g, '\\u003c') %>,
+  modErrCargar:     <%- JSON.stringify(t('mod_err_cargar')).replace(/</g, '\\u003c') %>,
+  modErrEnviar:     <%- JSON.stringify(t('mod_err_enviar')).replace(/</g, '\\u003c') %>
 };
 // (27/10/2026) "N pasajeros" bien escrito en cada idioma, para cualquier número (igual que en la portada): sale de los
 // textos de Flota «1 pasajero» (flota_pax_1), «2 pasajeros» (flota_pax_2) y «5 pasajeros» (flota_pax_5); el idioma
@@ -1110,6 +1125,9 @@ var paramDestino = params.get('hasta') || '';
 var ORIGEN_MOSTRAR = paramOrigen;
 var DESTINO_MOSTRAR = paramDestino;
 var paramCategoriaId = params.get('categoria_id') || '';
+// (17/12/2026) «Modificar reserva»: la misma página, con «modificar=PNR». Ver «Modo modificar» más abajo.
+var MOD_PNR = params.get('modificar') || '';
+var MOD_PAX = 0;
 
 // Detectar tipo de origen y destino
 var oL = paramOrigen.toLowerCase();
@@ -1228,7 +1246,7 @@ var tocaPuerto      = origenEsPuerto || destinoEsPuerto;
       document.getElementById('tbl-categoria').textContent = (cat.nombre_traducido || cat.nombre) + ' · ' + textoHastaPax(cat.capacidad_pasajeros);
       var maxPax = parseInt(cat.capacidad_pasajeros) || 8;
       var sel = document.getElementById('num-pasajeros');
-      var antes = parseInt(sel.value, 10) || 1;
+      var antes = parseInt(sel.value, 10) || MOD_PAX || 1; // (17/12/2026) al modificar, el de la reserva
       sel.innerHTML = '';
       for (var i = 1; i <= maxPax; i++) {
         var opt = document.createElement('option');
@@ -1263,6 +1281,7 @@ var tocaPuerto      = origenEsPuerto || destinoEsPuerto;
         '<span class="extra-precio">' + (Number(ex.precio) === 0 ? TXT.extrasGratis : Number(ex.precio).toFixed(2) + ' €') + '</span>' +
       '</div>';
     }).join('');
+    marcarExtrasModificar(); // (17/12/2026) al modificar, los extras de la reserva salen marcados
   });
 
   // Cargar servicios siempre incluidos
@@ -2036,7 +2055,7 @@ function mostrarResumen() {
   var dirDestino = (!destinoEsAero && !destinoEsPuerto) ? document.getElementById('direccion-destino').value.trim() : '';
   var dirOrigen = (!origenEsAero && !origenEsPuerto) ? document.getElementById('direccion-origen').value.trim() : '';
 
-  if (!pnrGenerado) pnrGenerado = generarPNR();
+  if (!pnrGenerado) pnrGenerado = MOD_PNR || generarPNR(); // (17/12/2026) al modificar, el número de la reserva no cambia
 
   var html =
     '<strong>' + TXT.resNumero + '</strong> ' + pnrGenerado + '<br>' +
@@ -2073,7 +2092,7 @@ function confirmarEnvio() {
   var btn = document.getElementById('boton-enviar');
   // (17/11/2026) N86: sin la casilla de aceptación no se envía
   var casillaAcepto = document.getElementById('acepta-condiciones');
-  if (!casillaAcepto || !casillaAcepto.checked) {
+  if (!MOD_PNR && (!casillaAcepto || !casillaAcepto.checked)) { // (17/12/2026) al modificar no se pide otra vez
     var errA = document.getElementById('err-envio');
     errA.textContent = TXT.aceptoError;
     errA.style.display = 'block';
@@ -2132,6 +2151,9 @@ function confirmarEnvio() {
     idioma_viajero_otro: (document.getElementById('es-para-otra-persona').checked && document.getElementById('idioma-viajero-otro')) ? document.getElementById('idioma-viajero-otro').value.trim() : '',
     acepta_condiciones: true // (17/11/2026) N86: casilla marcada (si no, no se llega aquí)
   };
+
+  // (17/12/2026) Modificar reserva: los mismos datos van como modificación de la misma reserva
+  if (MOD_PNR) { enviarModificacion(datos, btn); return; }
 
   fetch('/api/reservas', {
     method: 'POST',
@@ -2247,6 +2269,267 @@ function reiniciarFormulario() {
   }
 }
 
+
+// ── (17/12/2026) Modo «Modificar reserva» ───────────────────────────────────
+// Germán: «Modificar reserva» es la misma reserva del principio, con todos sus datos puestos; el cliente cambia lo que
+// quiera. Se llega desde Acceso clientes (/modificar-reserva?pnr=…, que trae aquí con la ruta, la categoría, la fecha y
+// «modificar=PNR»). Arriba salen «Desde», «Hasta» y «Categoría» ya elegidos: si el cliente cambia la ruta o la categoría,
+// la página se vuelve a abrir con la nueva, sin perder lo escrito (se guarda un momento en el navegador). Al enviar, va a
+// /api/cliente/modificar-completo: el número de reserva no cambia y sigue el camino de siempre (Modificación pendiente,
+// aviso al chofer). La asistencia especial y las preferencias del viajero se guardan con lo que ya usa Acceso clientes.
+var MOD_RESERVA = null;          // la reserva tal como está guardada
+var MOD_EXTRAS = null;           // extras que se marcan al cargar (de la reserva o de lo escrito antes de cambiar la ruta)
+var MOD_CLAVE_BORRADOR = 'modificar_' + MOD_PNR;
+var MOD_CAMPOS = ['fecha','vuelo-llegada','hora-llegada-vuelo','barco-llegada','hora-atraque','hora-recogida',
+  'direccion-origen','direccion-destino','num-pasajeros','pasajero-pasaporte','pasajero-nombre','pasajero-apellidos',
+  'otra-persona-prefijo','otra-persona-prefijo-otro','otra-persona-telefono','otra-persona-email','otra-persona-pasaporte',
+  'idioma-viajero','idioma-viajero-otro','pasajero-notas'];
+
+function lugarDeReserva(lugar) { var t = String(lugar || ''); var i = t.indexOf(' — '); return i > -1 ? t.slice(0, i) : t; }
+function direccionDeReserva(lugar) { var t = String(lugar || ''); var i = t.indexOf(' — '); return i > -1 ? t.slice(i + 3).trim() : ''; }
+
+function ponerValor(id, valor) {
+  var el = document.getElementById(id);
+  if (!el || valor === null || valor === undefined) return;
+  el.value = valor;
+  // Las casillas de fecha y hora enseñan su valor con el formato de la web
+  try { el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); } catch (e) {}
+}
+
+function marcarExtrasModificar() {
+  if (!MOD_PNR || !MOD_EXTRAS || !extrasData.length) return;
+  var ids = MOD_EXTRAS; MOD_EXTRAS = null; // una sola vez
+  ids.forEach(function (idExtra) {
+    if (extrasSeleccionados.some(function (e) { return String(e.extra_id) === String(idExtra); })) return;
+    var ex = extrasData.find(function (e) { return String(e.extra_id) === String(idExtra); });
+    if (ex) toggleExtra(ex.id_ui);
+  });
+}
+
+function modoModificarPantalla() {
+  // Título, frase y aviso de «Modificar reserva» (los de siempre); sin «Comenzar de nuevo»
+  var h1 = document.querySelector('h1.titular');
+  h1.textContent = TXT.modTitulo;
+  if (h1.nextElementSibling) h1.nextElementSibling.textContent = TXT.modSubtitulo;
+  var migas = document.querySelector('.breadcrumbs span:last-child');
+  if (migas) migas.textContent = TXT.modTitulo;
+  var partes = TXT.modAviso.split('{pnr}');
+  var aviso = document.createElement('div');
+  aviso.className = 'aviso-mod';
+  aviso.appendChild(document.createTextNode(partes[0]));
+  var b = document.createElement('strong'); b.textContent = MOD_PNR; aviso.appendChild(b);
+  aviso.appendChild(document.createTextNode(partes.slice(1).join('{pnr}')));
+  h1.parentNode.insertBefore(aviso, h1);
+  var reiniciar = document.querySelector('.boton-reiniciar');
+  if (reiniciar) reiniciar.style.display = 'none';
+  document.getElementById('boton-enviar').textContent = TXT.modRevisar;
+  TXT.botonConfirmar = TXT.modConfirmar;
+  TXT.resumenTitulo = TXT.modResumenTitulo;
+  document.getElementById('resumen-aviso').textContent = TXT.modResumenAviso;
+  // Ya aceptó las Condiciones al reservar: al modificar no se le vuelve a pedir
+  ['bloque-info-datos', 'bloque-acepto-legal'].forEach(function (id) { var el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  // «Desde», «Hasta» y «Categoría», ya elegidos, encima de la tarjeta (sin la fecha, que está en el paso 1, ni «Ver precio»)
+  var panel = document.getElementById('panel-ruta');
+  var tarjeta = document.getElementById('tarjeta-traslado');
+  tarjeta.parentNode.insertBefore(panel, tarjeta);
+  panel.style.display = 'block';
+  panel.querySelector('.fila-fecha-busqueda').style.display = 'none';
+  document.getElementById('ver-precio').parentNode.style.display = 'none';
+  document.getElementById('resultado-precio').style.display = 'none';
+  var linkCotiz = panel.querySelector('button[onclick="abrirFormCotizacion()"]');
+  if (linkCotiz) linkCotiz.parentNode.style.display = 'none';
+  document.getElementById('fecha-busqueda').value = new URLSearchParams(window.location.search).get('fecha') || '';
+  cargarRutas();
+  cargarCategorias();
+  // Cuando ya están las rutas y las categorías: la categoría de la reserva elegida y, desde ahí, cada cambio vuelve a abrir la página
+  var intentos = 0;
+  var espera = setInterval(function () {
+    if ((!rutasDisponibles.length || !categoriasDisponibles.length) && ++intentos < 150) return;
+    clearInterval(espera);
+    actualizarCategoriasSegunRuta();
+    document.getElementById('categoria').value = paramCategoriaId;
+    ['desde', 'hasta', 'categoria'].forEach(function (id) { document.getElementById(id).addEventListener('change', cambioRutaModificar); });
+  }, 100);
+}
+
+function cambioRutaModificar() {
+  var d = document.getElementById('desde').value, h = document.getElementById('hasta').value, c = document.getElementById('categoria').value;
+  if (!d || !h || !c) return; // falta elegir algo (p. ej. la categoría tras cambiar la ruta)
+  if (d === paramOrigen && h === paramDestino && String(c) === String(paramCategoriaId)) return;
+  guardarBorradorModificar(d !== paramOrigen, h !== paramDestino);
+  var q = new URLSearchParams({ desde: d, hasta: h, categoria_id: c, fecha: document.getElementById('fecha').value || '', modificar: MOD_PNR, b: '1' });
+  window.location.href = RUTA_RESERVA + '?' + q.toString();
+}
+
+// Lo escrito, guardado un momento en el navegador mientras se vuelve a abrir la página con la ruta nueva.
+// Si cambia el lugar, su dirección no sirve: se deja vacía.
+function guardarBorradorModificar(cambiaOrigen, cambiaDestino) {
+  var b = { campos: {}, otra: document.getElementById('es-para-otra-persona').checked,
+    extras: extrasSeleccionados.map(function (e) { return e.extra_id; }),
+    asistencia: asistenciaParaEnviar(), prefSel: prefViajeroSel, prefDetalle: prefViajeroDetalle };
+  MOD_CAMPOS.forEach(function (id) { var el = document.getElementById(id); if (el) b.campos[id] = el.value; });
+  if (cambiaOrigen) b.campos['direccion-origen'] = '';
+  if (cambiaDestino) b.campos['direccion-destino'] = '';
+  try { sessionStorage.setItem(MOD_CLAVE_BORRADOR, JSON.stringify(b)); } catch (e) {}
+}
+
+function leerBorradorModificar() {
+  var b = null;
+  try {
+    if (new URLSearchParams(window.location.search).get('b') === '1') b = JSON.parse(sessionStorage.getItem(MOD_CLAVE_BORRADOR) || 'null');
+    sessionStorage.removeItem(MOD_CLAVE_BORRADOR);
+  } catch (e) { b = null; }
+  return b;
+}
+
+// Los datos de la reserva (o lo escrito antes de cambiar la ruta) en sus casillas
+function rellenarModificar(r, borrador) {
+  var c = {};
+  if (borrador) {
+    c = borrador.campos;
+  } else {
+    var mismoOrigen = lugarDeReserva(r.origen) === paramOrigen, mismoDestino = lugarDeReserva(r.destino) === paramDestino;
+    var nombreOtra = String(r.nombre_pasajero_otro || '').trim(), i = nombreOtra.indexOf(' ');
+    c = {
+      'fecha': r.fecha ? String(r.fecha).slice(0, 10) : '',
+      'vuelo-llegada': r.numero_vuelo || '',
+      'hora-llegada-vuelo': String(r.hora_llegada_vuelo || r.hora || '').slice(0, 5),
+      'barco-llegada': r.nombre_barco || '',
+      'hora-atraque': String(r.hora_atraque || r.hora || '').slice(0, 5),
+      'hora-recogida': String(r.hora || '').slice(0, 5),
+      'direccion-origen': mismoOrigen ? (r.direccion_recogida || direccionDeReserva(r.origen)) : '',
+      'direccion-destino': mismoDestino ? (r.direccion_destino || direccionDeReserva(r.destino)) : '',
+      'num-pasajeros': String(r.num_pasajeros || ''),
+      'pasajero-pasaporte': r.es_para_otra_persona ? '' : (r.pasaporte_dni || ''),
+      'pasajero-nombre': r.es_para_otra_persona ? (i > -1 ? nombreOtra.slice(0, i) : nombreOtra) : '',
+      'pasajero-apellidos': r.es_para_otra_persona && i > -1 ? nombreOtra.slice(i + 1) : '',
+      'otra-persona-email': r.email_pasajero_otro || '',
+      'otra-persona-pasaporte': r.es_para_otra_persona ? (r.pasaporte_dni || '') : '',
+      'idioma-viajero': r.idioma_viajero_otro ? '__otro' : (r.lang_cliente || LANG),
+      'idioma-viajero-otro': r.idioma_viajero_otro || '',
+      'pasajero-notas': r.notas_cliente || ''
+    };
+    // Teléfono de quien viaja: prefijo y número, como el del titular
+    var tel = String(r.telefono_pasajero_otro || '').trim(), partes = tel.split(' ');
+    if (partes.length > 1 && partes[0].indexOf('+') === 0) {
+      var existe = Array.from(document.getElementById('otra-persona-prefijo').options).some(function (o) { return o.value === partes[0]; });
+      c['otra-persona-prefijo'] = existe ? partes[0] : 'otro';
+      c['otra-persona-prefijo-otro'] = existe ? '' : partes[0];
+      c['otra-persona-telefono'] = partes.slice(1).join(' ');
+    } else if (tel) { c['otra-persona-telefono'] = tel; }
+  }
+  // Quien viaja primero (al marcar «Yo no viajo» se vacían otras casillas)
+  var otra = borrador ? borrador.otra : !!r.es_para_otra_persona;
+  if (otra) { document.getElementById('es-para-otra-persona').checked = true; toggleOtraPersona(true); }
+  // Vuelo y barco solo si la recogida es en aeropuerto o en puerto (si no, no se envían)
+  if (!origenEsAero) { delete c['vuelo-llegada']; delete c['hora-llegada-vuelo']; }
+  if (!origenEsPuerto) { delete c['barco-llegada']; delete c['hora-atraque']; }
+  if (origenEsAero || origenEsPuerto) delete c['hora-recogida'];
+  Object.keys(c).forEach(function (id) { if (id !== 'num-pasajeros') ponerValor(id, c[id]); });
+  if (document.getElementById('otra-persona-prefijo')) cambioPrefijoReserva('otra-persona-prefijo');
+  if (document.getElementById('idioma-viajero')) {
+    cambioIdiomaViajero(document.getElementById('idioma-viajero').value);
+    ponerValor('idioma-viajero-otro', c['idioma-viajero-otro']);
+    // El idioma de los documentos de la reserva no cambia (Germán, 16/12): el selector se ve, pero no se cambia
+    if (document.getElementById('idioma-viajero').value !== '__otro') document.getElementById('idioma-viajero').disabled = true;
+  }
+  // Pasajeros: el número de la reserva (la lista se hace según la categoría)
+  MOD_PAX = parseInt(c['num-pasajeros'], 10) || 0;
+  var sel = document.getElementById('num-pasajeros');
+  if (MOD_PAX && Array.from(sel.options).some(function (o) { return o.value === String(MOD_PAX); })) sel.value = String(MOD_PAX);
+  // Asistencia especial
+  var asis = borrador ? borrador.asistencia : (r.asistencia || []);
+  Array.prototype.forEach.call(document.querySelectorAll('.asistencia-casilla'), function (x) {
+    x.checked = asis.some(function (a) { return String(a) === String(x.value); });
+  });
+  if (asis.length && document.getElementById('asistencia-cuerpo').style.display === 'none') toggleAsistencia();
+  // Extras (cuando ya está la lista)
+  MOD_EXTRAS = borrador ? borrador.extras : (r.extras || []).map(function (e) { return e.extra_id; });
+  marcarExtrasModificar();
+  // Preferencias del viajero (reserva para otra persona)
+  if (otra) {
+    if (borrador) {
+      prefViajeroSel = borrador.prefSel || {}; prefViajeroDetalle = borrador.prefDetalle || {};
+    } else {
+      fetch('/api/cliente/viaje-preferencias?reserva_id=' + r.id).then(function (x) { return x.json(); }).then(function (d) {
+        (d.preferencias || []).forEach(function (p) {
+          if (p.elegida) { prefViajeroSel[p.id] = p.elegida; if (p.detalle) prefViajeroDetalle[p.id] = p.detalle; }
+        });
+        if (document.getElementById('pref-viajero-cuerpo').style.display !== 'none') pintarPrefViajero();
+      }).catch(function () {});
+    }
+  }
+}
+
+function errorModificar(msg) {
+  ['panel-ruta', 'tarjeta-traslado'].forEach(function (id) { var el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  document.querySelectorAll('.paso').forEach(function (p) { p.style.display = 'none'; });
+  var caja = document.createElement('div');
+  caja.className = 'tarjeta mensaje-ok';
+  caja.innerHTML = '<div class="icono">⚠️</div><p></p><a href="/cliente/portal" style="display:inline-block;margin-top:10px;background:var(--terracota);color:#fff;padding:12px 32px;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;"></a>';
+  caja.querySelector('p').textContent = msg;
+  caja.querySelector('a').textContent = TXT.modVolver;
+  document.getElementById('confirmacion').parentNode.insertBefore(caja, document.getElementById('confirmacion'));
+}
+
+function enviarModificacion(datos, btn) {
+  datos.pnr = MOD_PNR;
+  delete datos.numero_reserva_cliente; delete datos.acepta_condiciones;
+  var r = MOD_RESERVA;
+  fetch('/api/cliente/modificar-completo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) })
+    .then(function (x) { return x.json().then(function (d) { return { ok: x.ok, d: d }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.d.ok) {
+        document.getElementById('err-envio').textContent = res.d.error || TXT.modErrEnviar;
+        document.getElementById('err-envio').style.display = 'block';
+        btn.disabled = false; btn.textContent = TXT.botonConfirmar;
+        return;
+      }
+      // Asistencia especial y preferencias del viajero: con lo que ya usa Acceso clientes (y su aviso al chofer)
+      var post = function (url, cuerpo) { return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }).catch(function () {}); };
+      var antes = (r.asistencia || []).map(String).sort().join(','), ahora = datos.asistencia_avisos.map(String).sort().join(',');
+      var pasos = Promise.resolve();
+      if (antes !== ahora) {
+        if (antes) pasos = pasos.then(function () { return post('/api/cliente/asistencia/retirar', { reserva_id: r.id }); });
+        if (ahora) pasos = pasos.then(function () { return post('/api/cliente/asistencia/anadir', { reserva_id: r.id, avisos: datos.asistencia_avisos }); });
+      }
+      if (datos.es_para_otra_persona) pasos = pasos.then(function () { return post('/api/cliente/viaje-preferencias', { reserva_id: r.id, selecciones: datos.preferencias_viajero }); });
+      else if (r.es_para_otra_persona) pasos = pasos.then(function () { return post('/api/cliente/viaje-preferencias', { reserva_id: r.id, selecciones: [] }); });
+      pasos.then(function () {
+        document.querySelectorAll('.paso').forEach(function (p) { p.style.display = 'none'; });
+        ['tarjeta-traslado', 'panel-ruta'].forEach(function (id) { document.getElementById(id).style.display = 'none'; });
+        var conf = document.getElementById('confirmacion');
+        conf.querySelector('h2').textContent = TXT.modOkTitulo;
+        conf.querySelector('h2').nextElementSibling.textContent = TXT.modOkTexto;
+        document.getElementById('numero-reserva-mostrar').textContent = MOD_PNR;
+        var guarda = document.getElementById('numero-reserva-mostrar').nextElementSibling;
+        if (guarda) guarda.style.display = 'none';
+        conf.style.display = 'block';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    })
+    .catch(function () {
+      document.getElementById('err-envio').textContent = TXT.errConexion;
+      document.getElementById('err-envio').style.display = 'block';
+      btn.disabled = false; btn.textContent = TXT.botonConfirmar;
+    });
+}
+
+if (MOD_PNR) {
+  pnrGenerado = MOD_PNR;
+  modoModificarPantalla();
+  var _borradorMod = leerBorradorModificar();
+  fetch('/api/cliente/datos-modificacion?pnr=' + encodeURIComponent(MOD_PNR)).then(function (x) {
+    if (x.status === 401) { window.location.href = '/mi-reserva'; return null; }
+    return x.json().then(function (d) { return { ok: x.ok, d: d }; });
+  }).then(function (res) {
+    if (!res) return;
+    if (!res.ok || !res.d.reserva) { errorModificar(res.d.error || TXT.modErrCargar); return; }
+    MOD_RESERVA = res.d.reserva;
+    rellenarModificar(MOD_RESERVA, _borradorMod);
+  }).catch(function () { errorModificar(TXT.modErrCargar); });
+}
+
 // ── Navegación según sesión ─────────────────────────────────────────────────
 // Si el cliente tiene la sesión abierta, todo lo devuelve a su panel,
 // nunca a la web pública. La única salida es "Cerrar sesión" en el panel.
@@ -2256,12 +2539,12 @@ fetch('/api/cliente/sesion').then(function(r){ return r.json(); }).then(function
   clienteConSesion = true;
   var volver = document.querySelector('.boton-volver');
   if (volver) {
-    volver.textContent = TXT.volverPanel;
+    volver.textContent = MOD_PNR ? '← ' + TXT.modVolver : TXT.volverPanel; // (17/12/2026) al modificar, como antes
     volver.href = '/cliente/portal';
   }
   var linkFinal = document.getElementById('link-final-inicio');
   if (linkFinal) {
-    linkFinal.textContent = TXT.volverPanelFin;
+    linkFinal.textContent = MOD_PNR ? TXT.modVolver : TXT.volverPanelFin;
     linkFinal.href = '/cliente/portal';
   }
 });
