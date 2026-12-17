@@ -15688,16 +15688,19 @@ app.get('/pago-cancelado', asyncHandler(async (req, res) => {
 
 // ─── Admin: emails de reserva ────────────────────────────────────────────────
 
-app.post('/admin/reservas/:id/email-confirmacion', requireAdmin, asyncHandler(async (req, res) => {
+// (17/12/2026) «Traslado confirmado» al cliente (email con el botón de pago y WhatsApp con la foto y el enlace de pago).
+// Es lo que hacía el botón del Admin (sin cambios, sacado a función): lo usan ese botón y la modificación aceptada
+// cuando el depósito aún no está pagado (Germán: «al cliente le debe llegar de la misma forma todo que antes de pagar»).
+async function enviarTrasladoConfirmadoCliente(reservaId) {
   const reserva = await pool.query(
     `SELECT r.*, cv.nombre AS categoria_nombre, c.nombre AS conductor_nombre
      FROM reservas r
      LEFT JOIN categorias_vehiculos cv ON cv.id = r.categoria_id
      LEFT JOIN conductores c ON c.id = r.conductor_id
      WHERE r.id = $1`,
-    [req.params.id]
+    [reservaId]
   );
-  if (!reserva.rows.length) return res.status(404).json({ error: 'Reserva no encontrada' });
+  if (!reserva.rows.length) return { status: 404, error: 'Reserva no encontrada' };
   const r = reserva.rows[0];
 
   // Obtener condiciones de no-show para la fecha del viaje
@@ -15814,11 +15817,11 @@ app.post('/admin/reservas/:id/email-confirmacion', requireAdmin, asyncHandler(as
     });
     await pool.query(
       'UPDATE reservas SET email_confirmacion_enviado = TRUE WHERE id = $1',
-      [req.params.id]
+      [reservaId]
     );
   } catch(err) {
     console.warn('Error enviando email confirmación manual:', err.message);
-    return res.status(500).json({ error: 'Error enviando email: ' + err.message });
+    return { status: 500, error: 'Error enviando email: ' + err.message };
   }
 
   // WhatsApp de confirmación al cliente
@@ -15852,7 +15855,13 @@ app.post('/admin/reservas/:id/email-confirmacion', requireAdmin, asyncHandler(as
     console.warn('Error encolando WhatsApp confirmación manual:', waErr.message);
   }
 
-  res.json({ ok: true, url_pago: urlPago });
+  return { ok: true, url_pago: urlPago };
+}
+
+app.post('/admin/reservas/:id/email-confirmacion', requireAdmin, asyncHandler(async (req, res) => {
+  const r = await enviarTrasladoConfirmadoCliente(req.params.id);
+  if (!r.ok) return res.status(r.status || 500).json({ error: r.error });
+  res.json({ ok: true, url_pago: r.url_pago });
 }));
 
 app.post('/admin/reservas/:id/reenviar-pago', requireAdmin, asyncHandler(async (req, res) => {
@@ -19772,6 +19781,17 @@ async function aprobarModificacionReserva(r, textoMensaje, textoCliente) {
 
   // (16/12/2026) N69: y el voucher nuevo, con los datos ya cambiados (solo si ya pagó el depósito)
   try { await enviarVoucherActualizadoCliente(r.id); } catch(e) { console.warn('Voucher tras modificación aprobada:', e.message); }
+  // (17/12/2026) Documentos nuevos, igual que en una reserva nueva (Germán):
+  //  · Depósito pagado: al chofer, el cartel de recogida nuevo (lo mismo que «Reenviar cartel» y el pago del depósito).
+  //  · Sin depósito: al cliente, «Traslado confirmado» otra vez, con los datos nuevos y el enlace de pago.
+  try {
+    const _dep = await pool.query('SELECT deposito_pagado, conductor_id FROM reservas WHERE id = $1', [r.id]);
+    if (_dep.rows.length && _dep.rows[0].deposito_pagado) {
+      if (_dep.rows[0].conductor_id) await enviarCartelChofer(r.id);
+    } else if (_dep.rows.length) {
+      await enviarTrasladoConfirmadoCliente(r.id);
+    }
+  } catch (e) { console.warn('Documentos tras modificación aprobada:', e.message); }
 
   return nuevoEstado;
 }
